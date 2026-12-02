@@ -70,6 +70,24 @@ class Sensitive extends StatelessWidget {
   Widget build(BuildContext context) => PostHogMaskWidget(child: child);
 }
 
+/// A web view session replay shows only while [shown], blacked out
+/// otherwise. Every other web view stays blacked out: replay records a web
+/// view as one picture, so a field inside it cannot be hidden on its own.
+class RecordedWebView extends StatelessWidget {
+  const RecordedWebView({super.key, required this.shown, required this.child});
+
+  final bool shown;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => PostHogPlatformView(
+    privacy: shown
+        ? PostHogPlatformViewPrivacy.capture
+        : PostHogPlatformViewPrivacy.mask,
+    child: child,
+  );
+}
+
 /// The page's name for analytics, carried in its route's arguments: a named
 /// route would become the web build's address.
 RouteSettings screenSettings(String name) =>

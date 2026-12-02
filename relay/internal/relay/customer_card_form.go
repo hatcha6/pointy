@@ -30,7 +30,7 @@ import (
 // signed Moamalat session for a bank-card order still waiting for payment.
 // An order past waiting comes back without one, as it is.
 func (s HTTPServer) handleCustomerOrderCard(w http.ResponseWriter, r *http.Request, customer control.Customer, id string) {
-	orders, _, ok := s.customerOrderStores(w)
+	orders, cards, ok := s.customerOrderStores(w)
 	if !ok {
 		return
 	}
@@ -49,6 +49,24 @@ func (s HTTPServer) handleCustomerOrderCard(w http.ResponseWriter, r *http.Reque
 	}
 	if s.Wallet.CardFormOff {
 		writeCustomerError(w, http.StatusNotFound, "card_form_unavailable", "pay on the payment page", nil)
+		return
+	}
+	// The phone charges the card itself once it has the session: the card is
+	// checked again first, as before a wallet code (handleCustomerOrderConfirm),
+	// and an order that cannot be filled closes before any money moves
+	// (2026-12-01: an Xbox card out of stock at BN Plus, paid by card, then
+	// refunded to credit).
+	if reason := s.customerOrderUnbuyable(context.WithoutCancel(r.Context()), cards, order); reason != "" {
+		closed, _, err := orders.CloseCustomerOrder(context.WithoutCancel(r.Context()), order.ID,
+			control.CustomerOrderFailed, "item_unavailable", reason)
+		if err != nil {
+			s.customerInternalError(w, "closing a customer order failed", err)
+			return
+		}
+		s.logger().Warn("customer card order closed before its card form: the card cannot be bought now",
+			"order_id", order.ID, "item", order.ItemKey, "reason", reason)
+		writeCustomerError(w, http.StatusConflict, "item_unavailable", "this card cannot be bought right now",
+			map[string]any{"order": customerOrderPayload(closed, nil, false)})
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), s.Wallet.requestTimeout())

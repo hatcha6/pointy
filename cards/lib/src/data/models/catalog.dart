@@ -234,12 +234,25 @@ class CardBrand {
     return all.length < 2 ? const [] : all;
   }
 
+  /// The first card for sale (the first card, when none is): its country
+  /// and currency are the ones the page opens on, so it never opens on a
+  /// store or a currency where everything is sold out.
+  CardItem? get _openingItem =>
+      items.where((item) => item.available).firstOrNull ?? items.firstOrNull;
+
+  /// The country its page opens on ('' for a card sold in no one country).
+  String get openingCountry => _openingItem?.country ?? '';
+
+  /// The currency its page opens on; null when [currencies] is empty.
+  String? get openingCurrency =>
+      currencies.isEmpty ? null : _openingItem?.faceCurrency;
+
   /// The cheapest price among the sellable cards (all, when none is). Sold
   /// per country or region, the one its page opens on: a cheaper price in a
   /// store the buyer cannot use says nothing.
   Money? get fromPrice {
-    final first = items.firstOrNull?.country ?? '';
-    final currency = currencies.firstOrNull;
+    final first = openingCountry;
+    final currency = openingCurrency;
     final shown = items
         .where(
           (item) =>

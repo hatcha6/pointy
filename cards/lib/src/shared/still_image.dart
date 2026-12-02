@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import 'renderer_thread.dart';
+
 /// [child], drawn once into an image and reused, on the web.
 ///
 /// For what is costly to draw and still while it is shown: a wide blur of a
@@ -9,6 +11,12 @@ import 'package:flutter/widgets.dart';
 /// it again at every frame of the fade or the scroll. The image is drawn
 /// again only when [child] itself changes (its art arriving). Off the web it
 /// is [child], untouched.
+///
+/// Only where the app draws on a thread of its own ([drawsOnOwnThread]).
+/// Where it shares the page's one thread (Safari on an iPhone), drawing the
+/// image was read back on that thread before anything else could move:
+/// 0.7 s the first time the brand page settled, 40 ms each time after,
+/// measured on the owner's iPhone (Nov 2026). There [child] is drawn live.
 class StillImage extends StatefulWidget {
   const StillImage({super.key, required this.child, this.resolution = 1});
 
@@ -35,11 +43,15 @@ class _StillImageState extends State<StillImage> {
 
   @override
   Widget build(BuildContext context) {
-    if (!kIsWeb) {
+    if (!kIsWeb || !drawsOnOwnThread) {
       return widget.child;
     }
     if (widget.resolution == 1) {
-      return SnapshotWidget(controller: _controller, child: widget.child);
+      return SnapshotWidget(
+        controller: _controller,
+        mode: SnapshotMode.permissive,
+        child: widget.child,
+      );
     }
     // The snapshot takes its sharpness from the screen's pixel ratio: it is
     // told a lower one, and [child] keeps the screen's own.
@@ -50,6 +62,8 @@ class _StillImageState extends State<StillImage> {
       ),
       child: SnapshotWidget(
         controller: _controller,
+        // Drawn live, never an error, should a platform view ever be in it.
+        mode: SnapshotMode.permissive,
         child: MediaQuery(data: media, child: widget.child),
       ),
     );

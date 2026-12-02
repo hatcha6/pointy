@@ -52,7 +52,11 @@ void main() {
     final (orders, _) = await listedOnce();
     final kept = jsonDecode((await orders.read())!) as Map<String, dynamic>;
     await orders.write(jsonEncode({...kept, 'owner': 'someone-else'}));
-    final next = fixtureDependencies(client: offline, ordersVault: orders);
+    final next = fixtureDependencies(
+      client: offline,
+      ordersVault: orders,
+      retryDelays: const [],
+    );
     expect(await next.orders.keptOrders(), isEmpty);
   });
 
@@ -70,6 +74,8 @@ void main() {
           client: offline,
           ordersVault: orders,
           codeVault: codes,
+          // Offline at once: the waits between retries are not this test's.
+          retryDelays: const [],
         ),
         home: const CardsShell(initialTab: 1),
       ),

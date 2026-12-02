@@ -87,6 +87,15 @@ class CatalogRepository {
       // The tag goes first: a copy cut short between the two is then asked
       // for again, where a new tag over an old copy would keep the old one.
       await preferences?.remove(_etagKey);
+      if (kIsWeb && response.body.length > _webSaveLimit) {
+        // In a browser the copy lives in localStorage, a few megabytes shared
+        // with the session and every other saved answer: a whole shelf filled
+        // it, and each launch paid for reading it back on the one thread a
+        // page has. The browser's own cache keeps the answer and asks the
+        // relay "changed?" with its tag anyway.
+        await preferences?.remove(_bodyKey);
+        return shelf;
+      }
       await preferences?.setString(_bodyKey, response.body);
       final newTag = response.headers['etag'];
       if (newTag != null) {
@@ -109,6 +118,9 @@ class CatalogRepository {
   }
 
   static const _parseInBackgroundFrom = 64 * 1024;
+
+  /// The largest shelf a browser keeps in localStorage (characters).
+  static const _webSaveLimit = 512 * 1024;
 
   static CardCatalog _parseNow(String raw) =>
       CardCatalog.fromJson(jsonDecode(raw) as Map<String, dynamic>);

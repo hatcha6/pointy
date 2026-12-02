@@ -2112,10 +2112,22 @@ class PurchaseOrderSerializer(DocumentLifecycleFields, serializers.ModelSerializ
         return True
 
     def validate_lines(self, value):
-        variant_ids = [line["variant"].pk for line in value]
-        if len(variant_ids) != len(set(variant_ids)):
+        seen = set()
+        repeated = []
+        for line in value:
+            variant = line["variant"]
+            if variant.pk in seen and variant not in repeated:
+                repeated.append(variant)
+            seen.add(variant.pk)
+        if repeated:
+            # Arabic and naming the product: the app shows the server's own
+            # sentence only when it is Arabic, and a bare "not saved" made a
+            # buyer retry the same refused order twelve times.
+            names = "، ".join(variant.full_name for variant in repeated)
             raise serializers.ValidationError(
-                "Each variant can appear only once per purchase order."
+                f"«{names}» في أكثر من سطر. احذف السطر الزائد وأضف كميته "
+                "إلى السطر الآخر.",
+                code="duplicate_variant",
             )
         return value
 

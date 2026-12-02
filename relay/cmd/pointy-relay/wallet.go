@@ -172,6 +172,7 @@ func buildWalletConfig(settings walletSettings) (relayserver.WalletConfig, []str
 		CardFormOff:        cardFormOff,
 		TestMode:           testMode,
 		Methods:            methods,
+		Pauses:             relayserver.NewMethodPauses(),
 		PublicURL:          publicURL,
 		MinTopUp:           minimum.FloatString(2),
 		MaxTopUp:           maximum.FloatString(2),

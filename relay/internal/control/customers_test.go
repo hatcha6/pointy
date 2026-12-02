@@ -37,6 +37,7 @@ func TestFileStoreCustomers(t *testing.T) {
 		t.Fatal(err)
 	}
 	exerciseCustomerStore(t, store, clock)
+	exerciseCustomerOTPReplay(t, store, clock)
 
 	// Everything survives a restart of the file store.
 	reloaded, err := NewFileStore(store.path, clock)
@@ -72,6 +73,7 @@ func TestPostgresStoreCustomers(t *testing.T) {
 	clock := &customerClock{now: time.Date(2026, 10, 24, 9, 0, 0, 0, time.UTC)}
 	store := &PostgresStore{pool: pool, clock: clock}
 	exerciseCustomerStore(t, store, clock)
+	exerciseCustomerOTPReplay(t, store, clock)
 
 	// Racing first requests for a never-seen number: one code, the rest wait.
 	var wait sync.WaitGroup
@@ -106,6 +108,69 @@ func TestPostgresStoreCustomers(t *testing.T) {
 	}
 }
 
+// exerciseCustomerOTPReplay: a code whose answer was lost signs the same
+// device in again for a short while, never another device, and the device's
+// earlier session makes way for the new one.
+func exerciseCustomerOTPReplay(t *testing.T, store CustomerStore, clock *customerClock) {
+	t.Helper()
+	ctx := context.Background()
+	phone := "218917778899"
+	code := CustomerOTPCodeHash(phone, "424242")
+	if _, err := store.IssueCustomerOTP(ctx, CustomerOTPRequest{
+		Phone: phone, CodeHash: code, TTL: 5 * time.Minute,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	first, created, err := store.VerifyCustomerOTP(ctx, phone, code, "device-a", 5)
+	if err != nil || !created {
+		t.Fatalf("first sign-in = %v %v", created, err)
+	}
+	newSession := func(access string) {
+		t.Helper()
+		if _, err := store.CreateCustomerSession(ctx, CustomerSession{
+			CustomerID: first.ID, AccessHash: TokenHash(access), RefreshHash: TokenHash(access + "-r"),
+			DeviceID: "device-a", AccessExpiresAt: clock.Now().Add(time.Hour), ExpiresAt: clock.Now().Add(24 * time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newSession("lost")
+
+	// Another device with the spent code: nothing.
+	if _, _, err := store.VerifyCustomerOTP(ctx, phone, code, "device-b", 5); !errors.Is(err, ErrCustomerOTPExpired) {
+		t.Fatalf("other device replay = %v", err)
+	}
+	// No device at all: nothing.
+	if _, _, err := store.VerifyCustomerOTP(ctx, phone, code, "", 5); !errors.Is(err, ErrCustomerOTPExpired) {
+		t.Fatalf("anonymous replay = %v", err)
+	}
+	// The same device, within the window: signed in again, as the same one.
+	clock.advance(time.Minute)
+	again, created, err := store.VerifyCustomerOTP(ctx, phone, code, "device-a", 5)
+	if err != nil || created || again.ID != first.ID {
+		t.Fatalf("replay = %+v %v %v", again, created, err)
+	}
+	newSession("kept")
+	sessions, err := store.CustomerSessions(ctx, first.ID)
+	if err != nil || len(sessions) != 1 || sessions[0].AccessHash != TokenHash("kept") {
+		t.Fatalf("one session per device = %+v, %v", sessions, err)
+	}
+	// Past the window: spent for good.
+	clock.advance(CustomerOTPReplayWindow)
+	if _, _, err := store.VerifyCustomerOTP(ctx, phone, code, "device-a", 5); !errors.Is(err, ErrCustomerOTPExpired) {
+		t.Fatalf("late replay = %v", err)
+	}
+	// A new code ends the old one's replay at once.
+	if _, err := store.IssueCustomerOTP(ctx, CustomerOTPRequest{
+		Phone: phone, CodeHash: CustomerOTPCodeHash(phone, "515151"), TTL: 5 * time.Minute,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.VerifyCustomerOTP(ctx, phone, code, "device-a", 5); err == nil {
+		t.Fatal("an old code replayed after a new one was sent")
+	}
+}
+
 // customerUnderTest is the id of the customer exerciseCustomerStore leaves
 // signed in on one device.
 var customerUnderTest string
@@ -133,7 +198,7 @@ func exerciseCustomerStore(t *testing.T, store CustomerStore, clock *customerClo
 	if err := store.CancelCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "111111")); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "111111"), 5); !errors.Is(err, ErrCustomerOTPExpired) {
+	if _, _, err := store.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "111111"), "", 5); !errors.Is(err, ErrCustomerOTPExpired) {
 		t.Fatalf("cancelled code verified: %v", err)
 	}
 	for i, code := range []string{"333333", "444444", "555555"} {
@@ -151,14 +216,14 @@ func exerciseCustomerStore(t *testing.T, store CustomerStore, clock *customerClo
 
 	// Guesses: wrong, then right; an older code no longer works.
 	var wrong *CustomerOTPWrong
-	if _, _, err := store.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "444444"), 5); !errors.As(err, &wrong) || wrong.AttemptsLeft != 4 {
+	if _, _, err := store.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "444444"), "", 5); !errors.As(err, &wrong) || wrong.AttemptsLeft != 4 {
 		t.Fatalf("old code = %v", err)
 	}
-	customer, created, err := store.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "555555"), 5)
+	customer, created, err := store.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "555555"), "", 5)
 	if err != nil || !created || customer.Phone != phone {
 		t.Fatalf("sign-in = %+v %v %v", customer, created, err)
 	}
-	if _, _, err := store.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "555555"), 5); !errors.Is(err, ErrCustomerOTPExpired) {
+	if _, _, err := store.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "555555"), "", 5); !errors.Is(err, ErrCustomerOTPExpired) {
 		t.Fatalf("spent code = %v", err)
 	}
 	// The daily count survives the sign-in.
@@ -173,12 +238,12 @@ func exerciseCustomerStore(t *testing.T, store CustomerStore, clock *customerClo
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		_, _, err = store.VerifyCustomerOTP(ctx, other, CustomerOTPCodeHash(other, "000000"), 2)
+		_, _, err = store.VerifyCustomerOTP(ctx, other, CustomerOTPCodeHash(other, "000000"), "", 2)
 	}
 	if !errors.Is(err, ErrCustomerOTPLocked) {
 		t.Fatalf("lock = %v", err)
 	}
-	if _, _, err := store.VerifyCustomerOTP(ctx, other, CustomerOTPCodeHash(other, "123123"), 2); !errors.Is(err, ErrCustomerOTPLocked) {
+	if _, _, err := store.VerifyCustomerOTP(ctx, other, CustomerOTPCodeHash(other, "123123"), "", 2); !errors.Is(err, ErrCustomerOTPLocked) {
 		t.Fatalf("right code after lock = %v", err)
 	}
 
@@ -212,12 +277,61 @@ func exerciseCustomerStore(t *testing.T, store CustomerStore, clock *customerClo
 	if _, err := store.RefreshCustomerSession(ctx, "r2", next("4")); !errors.Is(err, ErrCustomerSessionNotFound) {
 		t.Fatalf("the pair the retry replaced = %v", err)
 	}
-	clock.advance(2 * time.Minute)
-	if _, err := store.RefreshCustomerSession(ctx, "r1", next("5")); !errors.Is(err, ErrCustomerRefreshReused) {
+	// The answer to that retry was lost too, and the device comes back long
+	// after the grace window: the pair it was sent was never used, so the old
+	// token still rotates.
+	clock.advance(2 * time.Hour)
+	if _, err := store.RefreshCustomerSession(ctx, "r1", next("5")); err != nil {
+		t.Fatalf("lost answer retried after grace = %v", err)
+	}
+	if _, err := store.RefreshCustomerSession(ctx, "r3", next("x")); !errors.Is(err, ErrCustomerSessionNotFound) {
+		t.Fatalf("the pair the lost answer carried = %v", err)
+	}
+	// This time the device has the pair and uses it: the old token is spent.
+	if _, confirmed, err := store.CustomerByAccessToken(ctx, "a5"); err != nil || confirmed.RotationConfirmedAt == nil {
+		t.Fatalf("first use of the rotated pair = %+v, %v", confirmed, err)
+	}
+	if _, err := store.RefreshCustomerSession(ctx, "r1", next("6")); !errors.Is(err, ErrCustomerRefreshReused) {
 		t.Fatalf("reuse = %v", err)
 	}
-	if _, err := store.RefreshCustomerSession(ctx, "r3", next("6")); !errors.Is(err, ErrCustomerSessionNotFound) {
+	if _, err := store.RefreshCustomerSession(ctx, "r5", next("7")); !errors.Is(err, ErrCustomerSessionNotFound) {
 		t.Fatalf("session after reuse = %v", err)
+	}
+
+	// A fresh rotation is unconfirmed again until its pair is used; a copy of
+	// the token it replaced, inside the grace window, still only rotates.
+	rotated, err := store.CreateCustomerSession(ctx, CustomerSession{
+		CustomerID: customer.ID, AccessHash: "b1", RefreshHash: "s1",
+		AccessExpiresAt: clock.Now().Add(time.Hour), ExpiresAt: clock.Now().Add(24 * time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextB := func(n string) CustomerTokens {
+		now := clock.Now()
+		return CustomerTokens{AccessHash: "b" + n, RefreshHash: "s" + n, AccessExpiresAt: now.Add(time.Hour), ExpiresAt: now.Add(24 * time.Hour)}
+	}
+	if got, err := store.RefreshCustomerSession(ctx, "s1", nextB("2")); err != nil || got.RotationConfirmedAt != nil {
+		t.Fatalf("rotation = %+v, %v", got, err)
+	}
+	if _, _, err := store.CustomerByAccessToken(ctx, "b2"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.RefreshCustomerSession(ctx, "s2", nextB("3")); err != nil || got.RotationConfirmedAt != nil || got.PreviousRefreshHash != "s2" {
+		t.Fatalf("next rotation = %+v, %v", got, err)
+	}
+	clock.advance(2 * time.Minute)
+	if _, err := store.RefreshCustomerSession(ctx, "s2", nextB("4")); err != nil {
+		t.Fatalf("unconfirmed previous after grace = %v", err)
+	}
+	if _, _, err := store.CustomerByAccessToken(ctx, "b4"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RefreshCustomerSession(ctx, "s2", nextB("5")); !errors.Is(err, ErrCustomerRefreshReused) {
+		t.Fatalf("confirmed previous = %v", err)
+	}
+	if _, err := store.DeleteCustomerSession(ctx, customer.ID, rotated.ID); err != nil {
+		t.Fatal(err)
 	}
 
 	// Device cap: the least recently seen goes.
@@ -287,7 +401,7 @@ func exerciseCustomerStore(t *testing.T, store CustomerStore, clock *customerClo
 	if _, err := issue("999999"); err != nil {
 		t.Fatal(err)
 	}
-	again, created, err := store.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "999999"), 5)
+	again, created, err := store.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "999999"), "", 5)
 	if err != nil || !created || again.ID == customer.ID {
 		t.Fatalf("sign-up after delete = %+v %v %v", again, created, err)
 	}

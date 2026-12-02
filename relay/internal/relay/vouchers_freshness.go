@@ -239,13 +239,42 @@ func (s HTTPServer) refreshBrandOffers(ctx context.Context, store control.Vouche
 	if brand == nil {
 		return
 	}
+	s.refreshStaleOffers(ctx, store, brand.Items, brandKey)
+}
+
+// refreshItemOffers is refreshBrandOffers for a few cards: what a customer is
+// about to pay for. The app's shelf is read without a supplier round trip, so
+// before the customer's money is taken the card's stock is asked of the
+// supplier itself (2026-11-30, 2026-12-01: two orders paid for cards BN Plus
+// had stopped listing an hour earlier, refunded to credit after payment). It
+// never fails the caller, and a read in the last minute (by any node) counts.
+func (s HTTPServer) refreshItemOffers(ctx context.Context, store control.VoucherStore, document vouchers.Document, itemKeys ...string) {
+	if s.Vouchers.TestMode || len(itemKeys) == 0 {
+		return
+	}
+	items := make([]vouchers.Item, 0, len(itemKeys))
+	for _, key := range itemKeys {
+		if located, found := vouchers.Find(document, key); found {
+			items = append(items, located.Item)
+		}
+	}
+	s.refreshStaleOffers(ctx, store, items, "item:"+strings.Join(itemKeys, ","))
+}
+
+// refreshStaleOffers re-reads, at the suppliers that can, the offers of items
+// read longer ago than brandOffersFreshFor, waiting at most brandRefreshTimeout.
+// scope names the read for the single-flight: one read per scope at a time.
+func (s HTTPServer) refreshStaleOffers(ctx context.Context, store control.VoucherStore, items []vouchers.Item, scope string) {
+	if len(items) == 0 {
+		return
+	}
 	offers, err := s.loadVoucherOffers(ctx, store)
 	if err != nil {
 		return
 	}
 	now := s.clock().Now()
 	stale := map[string][]vouchers.Ref{}
-	for _, item := range brand.Items {
+	for _, item := range items {
 		refs, err := vouchers.ParseRefs(item)
 		if err != nil {
 			continue
@@ -267,16 +296,16 @@ func (s HTTPServer) refreshBrandOffers(ctx context.Context, store control.Vouche
 	defer cancel()
 	for supplierKey, refs := range stale {
 		refresher := s.Vouchers.Suppliers[supplierKey].(vouchers.OfferRefresher)
-		s.Vouchers.Refreshes.do(readCtx, supplierKey+"/"+brandKey, func() {
+		s.Vouchers.Refreshes.do(readCtx, supplierKey+"/"+scope, func() {
 			fresh, err := refresher.RefreshOffers(readCtx, refs)
 			if err != nil {
-				s.logger().Warn("could not re-read a brand's cards for a till; it gets them as last read",
-					"brand", brandKey, "supplier", supplierKey, "error", err)
+				s.logger().Warn("could not re-read cards at their supplier; they are judged as last read",
+					"scope", scope, "supplier", supplierKey, "error", err)
 				return
 			}
 			stored := storedVoucherOffers(supplierKey, fresh, s.clock().Now().UTC())
 			if err := store.UpsertVoucherOffers(context.WithoutCancel(ctx), supplierKey, stored); err != nil {
-				s.logger().Warn("could not store a brand's re-read cards", "brand", brandKey, "supplier", supplierKey, "error", err)
+				s.logger().Warn("could not store re-read cards", "scope", scope, "supplier", supplierKey, "error", err)
 			}
 		})
 	}

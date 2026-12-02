@@ -304,7 +304,26 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get errItemUnavailable => 'هذا الكرت غير متوفر الآن.';
+  String get errItemUnavailable =>
+      'هذا الكرت غير متوفر الآن، ولم يُخصم أي مبلغ. جرّب فئة أخرى أو عُد لاحقاً.';
+
+  @override
+  String get itemUnavailableAction => 'غير متوفر الآن';
+
+  @override
+  String get errMethodUnavailable =>
+      'طريقة الدفع هذه متوقفة الآن. اختر طريقة أخرى.';
+
+  @override
+  String get errPayerRejected =>
+      'لم يقبل مزوّد الدفع هذا الحساب. تأكد من الرقم أو اختر طريقة أخرى. لم يُخصم شيء.';
+
+  @override
+  String get unavailableTitle => 'الكرت غير متوفر الآن';
+
+  @override
+  String get unavailableBody =>
+      'نفد هذا الكرت قبل الدفع، فلم يُخصم أي مبلغ. جرّب فئة أخرى أو عُد لاحقاً.';
 
   @override
   String get errPaymentFailed =>
@@ -455,6 +474,13 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get codesPendingBody =>
       'الكرت مدفوع ومحفوظ. سيظهر رقمه السري هنا خلال لحظات.';
+
+  @override
+  String get codesLateBody =>
+      'الكرت مدفوع ومحفوظ، لكن رمزه يتأخر من المورّد. سيظهر في «كروتي» فور وصوله.';
+
+  @override
+  String get offersLoadFailedTitle => 'تعذّر تحميل العروض';
 
   @override
   String get filterUnused => 'غير مستخدم';
@@ -743,6 +769,50 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get cardErrDeclined =>
       'رفض البنك العملية. تأكّد من بيانات البطاقة ورصيدها، أو جرّب بطاقة أخرى.';
+
+  @override
+  String get cardDeclinedNotHonoured =>
+      'رفض بنكك العملية دون ذكر السبب، وغالباً لأن البطاقة غير مفعّلة للدفع عبر الإنترنت. تواصل مع بنكك لتفعيلها، أو جرّب بطاقة أخرى.';
+
+  @override
+  String get cardDeclinedFunds =>
+      'الرصيد في بطاقتك لا يكفي لهذه العملية. اشحنها أو جرّب بطاقة أخرى.';
+
+  @override
+  String get cardDeclinedExpiredCard =>
+      'انتهت صلاحية هذه البطاقة. استخدم بطاقة أخرى.';
+
+  @override
+  String get cardDeclinedInvalidCard =>
+      'لم يتعرّف بنكك على هذه البطاقة. تحقّق من رقمها وأعد المحاولة.';
+
+  @override
+  String get cardDeclinedNotEnabledOnline =>
+      'بطاقتك غير مفعّلة للشراء عبر الإنترنت. فعّلها من تطبيق بنكك أو بالاتصال به أو من أحد فروعه، ثم أعد المحاولة. لم يُخصم شيء.';
+
+  @override
+  String get cardDeclinedNotPermitted =>
+      'بنكك لا يسمح بالدفع عبر الإنترنت بهذه البطاقة. تواصل معه لتفعيله، أو جرّب بطاقة أخرى.';
+
+  @override
+  String get cardDeclinedRestricted =>
+      'هذه البطاقة مقيّدة لدى بنكك. تواصل معه، أو جرّب بطاقة أخرى.';
+
+  @override
+  String get cardDeclinedOverLimit =>
+      'تتجاوز العملية الحدّ المسموح لبطاقتك. تواصل مع بنكك، أو جرّب بطاقة أخرى.';
+
+  @override
+  String get cardDeclinedBankUnavailable =>
+      'نظام بنكك لا يستجيب الآن، ولم يُخصم شيء. حاول بعد قليل.';
+
+  @override
+  String get cardDeclinedBlocked =>
+      'لا يمكن الدفع بهذه البطاقة. تواصل مع بنكك.';
+
+  @override
+  String get cardDeclinedAuthentication =>
+      'لم ينجح التحقق من بنكك، ولم يُخصم شيء. أعد المحاولة وأدخل الرمز الذي يصلك من البنك.';
 
   @override
   String get cardErrExpiry => 'تاريخ انتهاء البطاقة غير صحيح.';
@@ -1116,6 +1186,13 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get pasteAction => 'لصق';
+
+  @override
+  String get pasteCode => 'لصق الرمز';
+
+  @override
+  String get pasteNoCode =>
+      'لا يوجد رمز في الحافظة. انسخ الرسالة أو الرمز ثم حاول مجدداً.';
 
   @override
   String get pasteFailed => 'تعذّر اللصق من الحافظة. الصق داخل الخانة مباشرة.';

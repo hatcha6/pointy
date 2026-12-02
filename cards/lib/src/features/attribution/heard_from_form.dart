@@ -13,6 +13,7 @@ import '../../shared/haptics.dart';
 import '../../shared/money_text.dart';
 import '../../shared/pressable.dart';
 import '../../shared/relay_error_text.dart';
+import 'campaign_code_formatter.dart';
 
 /// «من أين سمعت عن دفتر كروت؟»: one tap on an answer, and a campaign's code
 /// for whoever has one. A code the app already holds (a followed link, a
@@ -278,10 +279,7 @@ class HeardFromFormState extends State<HeardFromForm> {
               textCapitalization: TextCapitalization.characters,
               autocorrect: false,
               inputFormatters: [
-                TextInputFormatter.withFunction(
-                  (_, next) =>
-                      next.copyWith(text: normalizeCampaignCode(next.text)),
-                ),
+                CampaignCodeFormatter(),
                 LengthLimitingTextInputFormatter(24),
               ],
               decoration: InputDecoration(

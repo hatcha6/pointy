@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -60,6 +61,8 @@ type customerHarness struct {
 	store  *control.FileStore
 	sender *fakeOTPSender
 	server HTTPServer
+	// devices counts sign-ins: each is a device of its own, as phones are.
+	devices int
 }
 
 func newCustomerHarness(t *testing.T) *customerHarness {
@@ -121,12 +124,17 @@ func (h *customerHarness) signIn(phone string) map[string]any {
 	status, answer = h.do(http.MethodPost, "/v1/customers/auth/verify", "", map[string]any{
 		"phone":  phone,
 		"code":   h.sender.last(h.t, answer["phone"].(string)),
-		"device": map[string]any{"id": "dev-1", "name": "iPhone 16", "platform": "iOS"},
+		"device": map[string]any{"id": h.nextDevice(), "name": "iPhone 16", "platform": "iOS"},
 	})
 	if status != http.StatusOK {
 		h.t.Fatalf("verify: %d %v", status, answer)
 	}
 	return answer
+}
+
+func (h *customerHarness) nextDevice() string {
+	h.devices++
+	return fmt.Sprintf("dev-%d", h.devices)
 }
 
 func TestCustomerSignInFlow(t *testing.T) {
@@ -279,16 +287,31 @@ func TestCustomerRefreshRotation(t *testing.T) {
 		t.Fatal("the replaced access token still works")
 	}
 
-	// Past the window the old token is someone else's copy: the session ends.
-	h.clock.advance(2 * time.Minute)
+	// That answer was lost too, and the app comes back hours later. The pair
+	// it was sent was never used, so the old token still rotates: a weak
+	// network does not sign the customer out.
+	h.clock.advance(2 * time.Hour)
+	status, fourth := h.do(http.MethodPost, "/v1/customers/auth/refresh", "", map[string]any{"refresh_token": refresh})
+	if status != http.StatusOK || fourth["session_id"] != first["session_id"] {
+		t.Fatalf("lost answer retried after grace: %d %v", status, fourth)
+	}
+	if status, _ := h.do(http.MethodPost, "/v1/customers/auth/refresh", "", map[string]any{"refresh_token": third["refresh_token"]}); status != http.StatusUnauthorized {
+		t.Fatal("the pair the lost answer carried still refreshes")
+	}
+	// This time the app has the pair and uses it.
+	if status, _ := h.do(http.MethodGet, "/v1/customers/me", fourth["access_token"].(string), nil); status != http.StatusOK {
+		t.Fatalf("new access: %d", status)
+	}
+
+	// Now the old token is someone else's copy: the session ends.
 	status, answer := h.do(http.MethodPost, "/v1/customers/auth/refresh", "", map[string]any{"refresh_token": refresh})
 	if status != http.StatusUnauthorized || answer["code"] != "invalid_refresh" {
 		t.Fatalf("reused refresh: %d %v", status, answer)
 	}
-	if status, _ := h.do(http.MethodGet, "/v1/customers/me", third["access_token"].(string), nil); status != http.StatusUnauthorized {
+	if status, _ := h.do(http.MethodGet, "/v1/customers/me", fourth["access_token"].(string), nil); status != http.StatusUnauthorized {
 		t.Fatal("the session survived a reused refresh token")
 	}
-	if status, _ := h.do(http.MethodPost, "/v1/customers/auth/refresh", "", map[string]any{"refresh_token": third["refresh_token"]}); status != http.StatusUnauthorized {
+	if status, _ := h.do(http.MethodPost, "/v1/customers/auth/refresh", "", map[string]any{"refresh_token": fourth["refresh_token"]}); status != http.StatusUnauthorized {
 		t.Fatal("the ended session still refreshes")
 	}
 }
@@ -296,9 +319,48 @@ func TestCustomerRefreshRotation(t *testing.T) {
 func TestCustomerSessionExpiresWithoutUse(t *testing.T) {
 	h := newCustomerHarness(t)
 	first := h.signIn("0911111111")
-	h.clock.advance(91 * 24 * time.Hour)
-	if status, _ := h.do(http.MethodPost, "/v1/customers/auth/refresh", "", map[string]any{"refresh_token": first["refresh_token"]}); status != http.StatusUnauthorized {
-		t.Fatalf("a 91-day-old session refreshed: %d", status)
+	// Months without opening the app: still signed in.
+	h.clock.advance(200 * 24 * time.Hour)
+	status, second := h.do(http.MethodPost, "/v1/customers/auth/refresh", "", map[string]any{"refresh_token": first["refresh_token"]})
+	if status != http.StatusOK {
+		t.Fatalf("a 200-day-old session: %d %v", status, second)
+	}
+	// More than a year since: signed out.
+	h.clock.advance(366 * 24 * time.Hour)
+	if status, _ := h.do(http.MethodPost, "/v1/customers/auth/refresh", "", map[string]any{"refresh_token": second["refresh_token"]}); status != http.StatusUnauthorized {
+		t.Fatalf("a session unused for over a year refreshed: %d", status)
+	}
+}
+
+func TestCustomerVerifyAnswerLost(t *testing.T) {
+	h := newCustomerHarness(t)
+	status, answer := h.do(http.MethodPost, "/v1/customers/auth/otp", "", map[string]any{"phone": "0913334455"})
+	if status != http.StatusOK {
+		t.Fatalf("otp: %d %v", status, answer)
+	}
+	code := h.sender.last(t, answer["phone"].(string))
+	verify := func(device string) (int, map[string]any) {
+		return h.do(http.MethodPost, "/v1/customers/auth/verify", "", map[string]any{
+			"phone": "0913334455", "code": code,
+			"device": map[string]any{"id": device, "name": "Galaxy", "platform": "android"},
+		})
+	}
+	if status, answer := verify("phone-1"); status != http.StatusOK {
+		t.Fatalf("first verify: %d %v", status, answer)
+	}
+	// Its answer never reached the phone, which sends the code again.
+	h.clock.advance(20 * time.Second)
+	status, again := verify("phone-1")
+	if status != http.StatusOK || again["created"] != false {
+		t.Fatalf("the same code again from the same phone: %d %v", status, again)
+	}
+	_, listed := h.do(http.MethodGet, "/v1/customers/me/sessions", again["access_token"].(string), nil)
+	if got := len(listed["sessions"].([]any)); got != 1 {
+		t.Fatalf("%d sessions after a lost answer, want 1", got)
+	}
+	// Anyone else with the code: refused.
+	if status, answer := verify("phone-2"); status != http.StatusBadRequest || answer["code"] != "code_expired" {
+		t.Fatalf("the spent code on another phone: %d %v", status, answer)
 	}
 }
 
@@ -541,7 +603,7 @@ func TestResalaCustomerOTPSenderSendsTheCodeAndAppHash(t *testing.T) {
 	if err := sender.SendCustomerOTP(context.Background(), "218912345678", "042517"); err != nil {
 		t.Fatal(err)
 	}
-	if gotTemplate != "tpl-otp" || gotRecords != `[{"phone":"218912345678","$1":"042517","$2":"FA+9qCX9VSu"}]` {
+	if gotTemplate != "tpl-otp" || gotRecords != `[{"phone":"218912345678","$1":"042517","$2":"042517","$3":"FA+9qCX9VSu"}]` {
 		t.Fatalf("template %q records %s", gotTemplate, gotRecords)
 	}
 }

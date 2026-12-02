@@ -145,6 +145,9 @@ type WalletConfig struct {
 	Plans map[string]WalletPlan
 	// Alerts tells the company's phones about each top-up; nil sends nothing.
 	Alerts *alerts.Ntfy
+	// Pauses keeps a method Dafa refused as switched off out of the offered
+	// methods for a while; nil never pauses one.
+	Pauses *MethodPauses
 }
 
 // TopUpsConfigured reports whether top-ups can run: a Dafa key whose
@@ -159,11 +162,19 @@ func (c WalletConfig) enabledMethods() []walletMethod {
 	if !c.TopUpsConfigured() {
 		return nil
 	}
-	if len(c.Methods) == 0 {
-		return append([]walletMethod(nil), walletMethods...)
+	keys := c.Methods
+	if len(keys) == 0 {
+		keys = make([]string, 0, len(walletMethods))
+		for _, method := range walletMethods {
+			keys = append(keys, method.Key)
+		}
 	}
-	methods := make([]walletMethod, 0, len(c.Methods))
-	for _, key := range c.Methods {
+	now := time.Now()
+	methods := make([]walletMethod, 0, len(keys))
+	for _, key := range keys {
+		if c.Pauses.paused(key, now) {
+			continue
+		}
 		if method, ok := lookupWalletMethod(key); ok {
 			methods = append(methods, method)
 		}

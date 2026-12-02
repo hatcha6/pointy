@@ -140,8 +140,12 @@ class _EsimPlanSheetState extends State<EsimPlanSheet> {
               const SizedBox(width: CardsSpace.sm),
               Expanded(
                 child: FilledButton(
-                  onPressed: () => _buy(recipient),
-                  child: Text(l10n.esimBuyFor(formatMoney(l10n, plan.price))),
+                  onPressed: plan.available ? () => _buy(recipient) : null,
+                  child: Text(
+                    plan.available
+                        ? l10n.esimBuyFor(formatMoney(l10n, plan.price))
+                        : l10n.itemUnavailableAction,
+                  ),
                 ),
               ),
             ],

@@ -535,7 +535,32 @@ class _EsimStorePageState extends State<EsimStorePage> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  /// One read at a time: a retry tapped, or a change heard, while one is on
+  /// its way is read once more after it (never two at once, never a change
+  /// answered by a read that started before it).
+  Future<void>? _reading;
+  bool _readAgain = false;
+
+  Future<void> _load() {
+    if (_reading case final reading?) {
+      _readAgain = true;
+      return reading;
+    }
+    return _reading = () async {
+      do {
+        _readAgain = false;
+        await _loadNow();
+      } while (_readAgain && mounted);
+    }().whenComplete(() => _reading = null);
+  }
+
+  /// «حاول مجدداً»: the page shows it is reading again, not the error it had.
+  void _retry() {
+    setState(() => _error = null);
+    _load();
+  }
+
+  Future<void> _loadNow() async {
     final dependencies = CardsScope.of(context);
     if (_shelf == null) {
       // The saved copy first: the shelf shows at once, and offline.
@@ -738,7 +763,7 @@ class _EsimStorePageState extends State<EsimStorePage> {
                       title: l10n.esimLoadFailed,
                       body: relayErrorText(l10n, _error!),
                       actionLabel: l10n.esimTryAgain,
-                      onAction: _load,
+                      onAction: _retry,
                     )
                   : const _Loading();
             }

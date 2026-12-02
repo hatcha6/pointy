@@ -316,3 +316,31 @@ func TestAnOfferStopsAtItsBudget(t *testing.T) {
 		t.Fatalf("an offer past its budget is shown: %v", public)
 	}
 }
+
+// The console names the operator ("actor") in every write it forwards: an
+// offer is stopped and extended with that body, not refused for its field.
+func TestTheConsoleStopsAndExtendsAnOffer(t *testing.T) {
+	h := newOrderHarness(t)
+	status, made := h.do(http.MethodPost, "/v1/customers/admin/offers", "admin-token", map[string]any{
+		"name": "winter", "title": "خصم الشتاء", "kind": "percent", "value": "10", "audience": "everyone",
+		"ends_at": time.Now().Add(48 * time.Hour).UTC().Format(time.RFC3339), "actor": "Omar",
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("offer: %d %v", status, made)
+	}
+	id := made["offer"].(map[string]any)["id"].(string)
+	ends := time.Now().Add(9 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	if status, body := h.do(http.MethodPatch, "/v1/customers/admin/offers/"+id, "admin-token", map[string]any{
+		"ends_at": ends, "actor": "Omar",
+	}); status != http.StatusOK {
+		t.Fatalf("extend: %d %v", status, body)
+	}
+	if status, body := h.do(http.MethodPatch, "/v1/customers/admin/offers/"+id, "admin-token", map[string]any{
+		"active": false, "actor": "Omar",
+	}); status != http.StatusOK || body["offer"].(map[string]any)["active"] != false {
+		t.Fatalf("stop: %d %v", status, body)
+	}
+	if _, public := h.do(http.MethodGet, "/v1/customers/offers", "", nil); len(public["offers"].([]any)) != 0 {
+		t.Fatalf("a stopped offer is still shown: %v", public)
+	}
+}

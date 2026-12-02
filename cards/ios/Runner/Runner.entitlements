@@ -2,11 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- https://cards.dftr.ly/… links open the app (Universal Links). The
-	     site serves web/.well-known/apple-app-site-association. -->
+	<!-- https://cards.dftr.ly/… links open the app (Universal Links), and
+	     the sign-in SMS's domain-bound code («@cards.dftr.ly #123456») is
+	     offered above the keyboard (webcredentials: iOS offers such a code
+	     only in an app the domain vouches for). The site serves
+	     web/.well-known/apple-app-site-association. -->
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:cards.dftr.ly</string>
+		<string>webcredentials:cards.dftr.ly</string>
 	</array>
 	<!-- Notifications, through Firebase. Xcode writes "production" into
 	     App Store and TestFlight builds. -->

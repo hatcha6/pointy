@@ -4,6 +4,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
+import 'art_file_service.dart';
+
 /// The device's store of catalog art: brand logos and flags.
 ///
 /// An image's address is its content hash (`/v1/customers/images/<sha256>`),
@@ -18,6 +20,8 @@ final CacheManager artCache = CacheManager(
     'cards_art',
     stalePeriod: const Duration(days: 365),
     maxNrOfCacheObjects: 4000,
+    // Downloads that stall are given up, so they never hold the queue.
+    fileService: ArtFileService(),
   ),
 );
 

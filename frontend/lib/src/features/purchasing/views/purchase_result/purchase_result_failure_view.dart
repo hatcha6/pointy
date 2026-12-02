@@ -3,6 +3,7 @@ import 'package:pointy_frontend/l10n/generated/app_localizations.dart';
 
 import '../../../../core/error_messages.dart';
 import '../../../../data/models/purchase_cost_warning.dart';
+import '../../../../data/models/purchase_duplicate_lines.dart';
 import '../../../../data/services/api_error_detail.dart';
 import '../../../../shared/components/components.dart';
 import 'purchase_result_buttons.dart';
@@ -72,6 +73,29 @@ class PurchaseResultFailureView extends StatelessWidget {
             tone: PointyCalloutTone.danger,
             title: l10n.purchaseResultInvoiceTakenTitle,
             message: l10n.purchaseSupplierInvoiceNumberTaken,
+          ),
+        ],
+      );
+    }
+
+    if (error case final PurchaseDuplicateLinesException duplicates) {
+      // Never sent: retrying sends the same refused order, so the only way
+      // forward is the draft.
+      return PointyResultPanel(
+        key: const ValueKey('purchase_result_failure'),
+        tone: PointyResultTone.failure,
+        title: l10n.purchaseResultDuplicateLinesTitle,
+        subtitle: l10n.purchaseResultFailedSubtitle,
+        footer: PurchaseResultButtons(primary: back),
+        children: [
+          PointyDetailCallout(
+            key: const ValueKey('purchase_result_failure_reason'),
+            icon: Icons.content_copy_rounded,
+            tone: PointyCalloutTone.danger,
+            title: l10n.purchaseResultDuplicateLinesTitle,
+            message: l10n.purchaseResultDuplicateLinesMessage(
+              duplicates.productNames.join('، '),
+            ),
           ),
         ],
       );

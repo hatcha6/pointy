@@ -2,16 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:pointy_brand/pointy_brand.dart';
 
 import '../../../l10n/generated/app_localizations.dart';
 import '../../core/phone.dart';
 import '../../core/result.dart';
+import '../../data/api/relay_api.dart';
 import '../../data/models/customer.dart';
 import '../../data/repositories/attribution_repository.dart';
 import '../../design/cards_logo.dart';
 import '../../design/cards_tokens.dart';
+import '../../shared/phone_input_formatter.dart';
 import '../../shared/cards_scope.dart';
 import '../../shared/pin_boxes.dart';
 import '../../shared/relay_error_text.dart';
@@ -161,6 +162,22 @@ class _SignInSheetState extends State<SignInSheet> {
           }
         });
         _startCountdown();
+      case Error(exception: RelayApiException(code: 'too_soon', :final body))
+          when _challenge == null:
+        // A code went to this phone moments ago: the answer to that ask was
+        // lost (or this is a second tap). The SMS is on its way, so its
+        // boxes open, with the wait the relay gives before another.
+        setState(() {
+          _challenge = CodeChallenge(
+            phone: '218$national',
+            phoneMasked: LibyanPhone.display(national),
+            codeLength: 6,
+            expiresAt: null,
+            resendAt: DateTime.tryParse('${body['retry_at'] ?? ''}'),
+          );
+          _code.clear();
+        });
+        _startCountdown();
       case Error(:final exception):
         final text = relayErrorText(l10n, exception);
         setState(
@@ -202,10 +219,15 @@ class _SignInSheetState extends State<SignInSheet> {
           Navigator.of(context).pop(true);
         }
       case Error(:final exception):
-        relayErrorIsPassing(exception) ? Haptics.warning() : Haptics.error();
-        _codeShake.shake();
+        final passing = relayErrorIsPassing(exception);
+        passing ? Haptics.warning() : Haptics.error();
         setState(() => _codeError = relayErrorText(l10n, exception));
-        _code.clear();
+        if (!passing) {
+          // A wrong code is typed again; a lost connection keeps it, and
+          // the relay takes it again from this phone.
+          _codeShake.shake();
+          _code.clear();
+        }
     }
   }
 
@@ -274,8 +296,7 @@ class _SignInSheetState extends State<SignInSheet> {
           textAlign: TextAlign.left,
           autofillHints: const [AutofillHints.telephoneNumber],
           inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'[0-9+ ٠-٩]')),
-            LengthLimitingTextInputFormatter(16),
+            PhoneInputFormatter(allowed: RegExp(r'[0-9+ ٠-٩]')),
           ],
           style: PointyTypography.numeric(theme.textTheme.titleLarge!)
               .copyWith(letterSpacing: 1),
@@ -332,23 +353,21 @@ class _SignInSheetState extends State<SignInSheet> {
           ),
         ),
         const SizedBox(height: CardsSpace.xl),
-        AutofillGroup(
-          child: Shake(
-            controller: _codeShake,
-            child: PinBoxes(
-              controller: _code,
-              enabled: !_busy,
-              error: _codeError != null,
-              success: _verified,
-              onChanged: (value) {
-                if (_codeError != null) {
-                  setState(() => _codeError = null);
-                }
-                if (value.length == 6) {
-                  _verify();
-                }
-              },
-            ),
+        Shake(
+          controller: _codeShake,
+          child: PinBoxes(
+            controller: _code,
+            enabled: !_busy,
+            error: _codeError != null,
+            success: _verified,
+            onChanged: (value) {
+              if (_codeError != null) {
+                setState(() => _codeError = null);
+              }
+              if (value.length == 6) {
+                _verify();
+              }
+            },
           ),
         ),
         AnimatedSize(

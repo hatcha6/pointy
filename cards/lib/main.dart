@@ -13,6 +13,11 @@ import 'src/dependencies.dart';
 import 'src/features/splash/splash_overlay.dart';
 import 'src/shared/art_preloader.dart';
 
+/// Held for the app's life: a launch that could not read the session reads
+/// it again when the customer brings the app forward.
+// ignore: unused_element
+AppLifecycleListener? _resumed;
+
 Future<void> main() async {
   // cards.dftr.ly/brand/pubg, not /#/brand/pubg: the web build answers to
   // the same addresses that open the app on a phone.
@@ -24,8 +29,14 @@ Future<void> main() async {
   // The system's splash covers all of it; none waits on another.
   // The customer's language and theme are known before the first frame.
   // So is the art it opens on, under the same splash.
+  // Analytics starts right after the settings (a customer who turned sharing
+  // off sends nothing, not even the app opening), beside the rest rather than
+  // after all of it: its native setup was the launch's last wait.
   final (_, _, _, opening, _) = await (
-    dependencies.settings.load(),
+    dependencies.settings.load().then(
+      (_) =>
+          dependencies.analytics.start(share: dependencies.settings.shareUsage),
+    ),
     dependencies.auth.restore(),
     dependencies.attribution.load(),
     _opening(),
@@ -33,13 +44,13 @@ Future<void> main() async {
   ).wait;
   // A campaign code an earlier run could not hand over goes now.
   unawaited(dependencies.attribution.flush());
-  // After the settings: a customer who turned sharing off sends nothing,
-  // not even the app opening.
-  await dependencies.analytics.start(share: dependencies.settings.shareUsage);
   followCustomer(dependencies);
   // Not waited on: a tapped notification's link waits in the inbox.
   unawaited(dependencies.push.start(dependencies.links));
   followPushToken(dependencies);
+  _resumed = AppLifecycleListener(
+    onResume: () => unawaited(dependencies.auth.restoreIfMissing()),
+  );
   runApp(CardsApp(dependencies: dependencies, splash: opening));
 }
 

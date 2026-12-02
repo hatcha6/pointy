@@ -231,6 +231,15 @@ func (s *BNPlusSupplier) spent(purchase Purchase) {
 	}
 }
 
+// NoteCreditRefused: BN Plus refused a purchase for want of balance. See
+// CreditRefusalNoter.
+func (s *BNPlusSupplier) NoteCreditRefused(ctx context.Context) {
+	s.mu.Lock()
+	s.balance, s.balanceAt = new(big.Rat), time.Now()
+	s.mu.Unlock()
+	s.readBalance(ctx)
+}
+
 // LastBalance is the company's dinar balance at BN Plus as last read.
 func (s *BNPlusSupplier) LastBalance() (*big.Rat, string, time.Time, bool) {
 	s.mu.Lock()

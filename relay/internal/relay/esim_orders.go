@@ -97,6 +97,9 @@ type esimQuote struct {
 	Ref vouchers.Ref
 	// ForShow: a top-up of a simulated eSIM, which no supplier knows.
 	ForShow bool
+	// Short: the supplier's balance, as last known, does not cover the plan.
+	// Judged before the customer pays, never after: a paid order is bought.
+	Short bool
 }
 
 // esimPurchaseDetails is the plan as sold, kept on the purchase row until the
@@ -164,6 +167,7 @@ func (s HTTPServer) quoteESIMOrder(ctx context.Context, customer control.Custome
 		Name:  esimOrderName(destination.Name, plan),
 		Price: offer.Price,
 		Ref:   esimPlanRef(plan),
+		Short: !pricing.affordable(plan),
 		Details: esimPurchaseDetails{
 			PackageID: plan.ID, Title: plan.Title, Data: plan.Data, Days: plan.Days, AmountMB: plan.AmountMB,
 			Operator: plan.Operator, Destination: destination.Key, DestinationName: destination.Name, Country: destination.Country,
@@ -200,6 +204,7 @@ func (s HTTPServer) quoteESIMTopUp(ctx context.Context, customer control.Custome
 			Price:   price,
 			Ref:     esimTopUpRef(esim, plan),
 			ForShow: esim.Simulated,
+			Short:   !esim.Simulated && !pricing.affordable(plan),
 			Details: esimPurchaseDetails{
 				PackageID: plan.ID, Title: plan.Title, Data: plan.Data, Days: plan.Days, AmountMB: plan.AmountMB,
 				Operator: esim.Operator, Destination: esim.Destination, DestinationName: esim.DestinationName, Country: esim.Country,
@@ -452,7 +457,11 @@ func (s HTTPServer) warnESIMSoldAtALoss(ctx context.Context, order control.Custo
 	if !costOK || err != nil {
 		return
 	}
-	inDinars := new(big.Rat).Mul(cost, pricing.rate)
+	rate := pricing.rate
+	if own, ok := pricing.rates[purchase.Supplier]; ok {
+		rate = own
+	}
+	inDinars := new(big.Rat).Mul(cost, rate)
 	if inDinars.Cmp(sold) <= 0 {
 		return
 	}
@@ -605,4 +614,26 @@ func parseAiraloTime(text string) *time.Time {
 		}
 	}
 	return nil
+}
+
+// esimOrderUnbuyable says why a new eSIM's plan cannot be bought now ("" when
+// it can): its supplier's balance no longer covers it. Asked again just before
+// the customer's money moves. A top-up was judged when it was priced.
+func (s HTTPServer) esimOrderUnbuyable(ctx context.Context, item esimItem) string {
+	if item.topUp() {
+		return ""
+	}
+	catalog := s.esimCatalogNow(ctx)
+	pricing, ok := s.esimPricingNow(ctx)
+	if catalog == nil || !ok {
+		return ""
+	}
+	_, plan, found := catalog.find(item.PackageID)
+	if !found {
+		return "the plan left the catalog"
+	}
+	if !pricing.affordable(plan) {
+		return "the supplier's balance does not cover the plan"
+	}
+	return ""
 }

@@ -2,12 +2,26 @@
   "applinks": {
     "details": [
       {
-        "appIDs": ["TAA934964D.ly.dftr.cards"],
+        "appIDs": [
+          "TAA934964D.ly.dftr.cards"
+        ],
         "components": [
-          { "/": "/.well-known/*", "exclude": true, "comment": "These files, not pages." },
-          { "/": "/*", "comment": "Every page of the app." }
+          {
+            "/": "/.well-known/*",
+            "exclude": true,
+            "comment": "These files, not pages."
+          },
+          {
+            "/": "/*",
+            "comment": "Every page of the app."
+          }
         ]
       }
+    ]
+  },
+  "webcredentials": {
+    "apps": [
+      "TAA934964D.ly.dftr.cards"
     ]
   }
 }

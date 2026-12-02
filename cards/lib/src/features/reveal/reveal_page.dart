@@ -132,6 +132,7 @@ class _RevealPageState extends State<RevealPage> with TickerProviderStateMixin {
     _locked = widget.fromHistory && !dependencies.lock.isUnlocked;
     var latest = widget.order;
     var unread = false;
+    var askBundle = false;
     try {
       if (_codes.isEmpty) {
         _codes = await dependencies.vault.codes(widget.order.id) ?? const [];
@@ -149,12 +150,10 @@ class _RevealPageState extends State<RevealPage> with TickerProviderStateMixin {
       } else if (widget.order.bundleItems.isNotEmpty) {
         // The codes are on this phone, but which of a bundle's cards went
         // back as credit is the relay's to say (a row in «كروتي» can be
-        // older than the order). Never what decides the codes shown.
-        if (await dependencies.orders.order(widget.order.id) case Ok(
-          :final value,
-        )) {
-          latest = value;
-        }
+        // older than the order). Never what decides the codes shown, so
+        // asked once they are on screen: on a slow line they wait for
+        // nothing.
+        askBundle = true;
       }
       _used = await dependencies.vault.usedCodes();
     } on Object {
@@ -172,8 +171,19 @@ class _RevealPageState extends State<RevealPage> with TickerProviderStateMixin {
     if (!_locked) {
       _reveal();
     }
-    if (_codes.isEmpty && !_unread && _codesComing(latest)) {
-      _followCodes(dependencies);
+    if (_codes.isEmpty && !_unread) {
+      if (_codesComing(latest)) {
+        _followCodes(dependencies);
+      } else {
+        // Closed with no code to show: a retry, never a wheel for good.
+        setState(() => _unread = true);
+      }
+    }
+    if (askBundle) {
+      final result = await dependencies.orders.order(widget.order.id);
+      if (result case Ok(:final value) when mounted) {
+        setState(() => _order = value);
+      }
     }
   }
 
@@ -182,10 +192,15 @@ class _RevealPageState extends State<RevealPage> with TickerProviderStateMixin {
   /// than a wheel that turns for good.
   bool _unread = false;
 
+  /// [_unread] because the code is still on its way after [_followFor], not
+  /// for want of a connection.
+  bool _late = false;
+
   void _retry() {
     setState(() {
       _loading = true;
       _unread = false;
+      _late = false;
     });
     _start();
   }
@@ -199,11 +214,24 @@ class _RevealPageState extends State<RevealPage> with TickerProviderStateMixin {
     final until = DateTime.now().add(_followFor);
     var asking = false;
     _follow = Timer.periodic(_followEvery, (timer) async {
-      if (asking) {
+      // Not while the app is away: nobody is looking, and the phone's radio
+      // and battery are not spent on it. Back in front, the next tick asks.
+      final away =
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed &&
+          WidgetsBinding.instance.lifecycleState != null;
+      if (asking || away) {
         return;
       }
       if (DateTime.now().isAfter(until)) {
         timer.cancel();
+        // Past waiting here: the page offers to ask again rather than a
+        // wheel that turns for good.
+        if (mounted && _codes.isEmpty) {
+          setState(() {
+            _unread = true;
+            _late = true;
+          });
+        }
         return;
       }
       asking = true;
@@ -216,6 +244,10 @@ class _RevealPageState extends State<RevealPage> with TickerProviderStateMixin {
       if (order.codes.isEmpty) {
         if (!_codesComing(order)) {
           timer.cancel();
+          setState(() {
+            _order = order;
+            _unread = true;
+          });
         }
         return;
       }
@@ -579,7 +611,11 @@ class _RevealPageState extends State<RevealPage> with TickerProviderStateMixin {
       return _LockedPanel(key: const ValueKey('locked'), onUnlock: _unlock);
     }
     if (current == null && _unread) {
-      return _UnreadCodes(key: const ValueKey('unread'), onRetry: _retry);
+      return _UnreadCodes(
+        key: const ValueKey('unread'),
+        message: _late ? l10n.codesLateBody : l10n.errorNetwork,
+        onRetry: _retry,
+      );
     }
     if (current == null) {
       return const _PendingCodes(key: ValueKey('pending'));
@@ -1217,8 +1253,9 @@ class _LockedPanel extends StatelessWidget {
 
 /// The codes could not be read: no connection, and no copy on this phone.
 class _UnreadCodes extends StatelessWidget {
-  const _UnreadCodes({super.key, required this.onRetry});
+  const _UnreadCodes({super.key, required this.message, required this.onRetry});
 
+  final String message;
   final VoidCallback onRetry;
 
   @override
@@ -1234,7 +1271,7 @@ class _UnreadCodes extends StatelessWidget {
         ),
         const SizedBox(height: CardsSpace.md),
         Text(
-          l10n.errorNetwork,
+          message,
           textAlign: TextAlign.center,
           style: theme.textTheme.bodyMedium?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,

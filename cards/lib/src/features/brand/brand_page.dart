@@ -65,9 +65,11 @@ class BrandPage extends StatefulWidget {
           ? Future.value()
           : BundlePage.open(context, bundle, from: from, tier: item?.key);
     }
-    // Its address (cards.dftr.ly/brand/…), shown in the web build's bar.
+    // Its address (cards.dftr.ly/brand/…), shown in the web build's bar. It
+    // keeps the card it opened on: a page reached at `?item=` that dropped
+    // it would read to a search engine as a redirect to the plain brand.
     final settings = RouteSettings(
-      name: BrandLink(brand.key).location,
+      name: BrandLink(brand.key, item: item?.key).location,
       arguments: const ScreenName('brand'),
     );
     Widget page(BuildContext _) => BrandPage(brand: brand, initialItem: item);
@@ -88,11 +90,13 @@ class BrandPage extends StatefulWidget {
 }
 
 class _BrandPageState extends State<BrandPage> {
-  late String? _country = widget.initialItem?.country ?? _countries.firstOrNull;
+  late String? _country =
+      widget.initialItem?.country ??
+      (_countries.isEmpty ? null : widget.brand.openingCountry);
   late String? _currency =
       widget.brand.currencies.contains(widget.initialItem?.faceCurrency)
       ? widget.initialItem?.faceCurrency
-      : widget.brand.currencies.firstOrNull;
+      : widget.brand.openingCurrency;
   late CardItem? _item = widget.initialItem ?? _defaultItem();
   int _quantity = 1;
 
@@ -208,6 +212,11 @@ class _BrandPageState extends State<BrandPage> {
       ..sort((a, b) => a.rank.compareTo(b.rank));
   }
 
+  /// Whether any card [inGroup] (a country, a currency) is for sale: one
+  /// with none is greyed out, so the buyer need not try each in turn.
+  bool _sells(bool Function(CardItem item) inGroup) =>
+      widget.brand.items.any((item) => item.available && inGroup(item));
+
   CardItem? _defaultItem() =>
       _items.where((item) => item.available).firstOrNull;
 
@@ -315,13 +324,15 @@ class _BrandPageState extends State<BrandPage> {
               _CountryChip(
                 code: code,
                 selected: _country == code,
-                onTap: () => setState(() {
-                  _country = code;
-                  _item = _defaultItem();
-                  // The account is looked up for the card now chosen, not
-                  // for the one of the country just left.
-                  _account?.itemKey = _item?.key ?? '';
-                }),
+                onTap: !_sells((item) => item.country == code)
+                    ? null
+                    : () => setState(() {
+                        _country = code;
+                        _item = _defaultItem();
+                        // The account is looked up for the card now chosen, not
+                        // for the one of the country just left.
+                        _account?.itemKey = _item?.key ?? '';
+                      }),
               ),
           ],
         ),
@@ -339,11 +350,13 @@ class _BrandPageState extends State<BrandPage> {
               _ChoiceChip(
                 label: l10n.currencyName(code),
                 selected: _currency == code,
-                onTap: () => setState(() {
-                  _currency = code;
-                  _item = _defaultItem();
-                  _account?.itemKey = _item?.key ?? '';
-                }),
+                onTap: !_sells((item) => item.faceCurrency == code)
+                    ? null
+                    : () => setState(() {
+                        _currency = code;
+                        _item = _defaultItem();
+                        _account?.itemKey = _item?.key ?? '';
+                      }),
                 leading: (color) => Text(
                   _currencySigns[code] ?? code,
                   style: theme.textTheme.labelLarge?.copyWith(
@@ -428,116 +441,120 @@ class _BrandPageState extends State<BrandPage> {
       child: SideBack(
         edgeToEdge: true,
         actions: [BrandShareButton.side(context, brand, item)],
-        child: Scaffold(
-          extendBody: true,
-          body: SettledLight(
-            builder: (context, light) => Stack(
-              children: [
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: AmbientLight(
-                    brand: brand,
-                    light: light,
-                    scroll: _scroll,
-                    height: lightHeight,
-                  ),
-                ),
-                // Clear of a system column down one side (the iPhone Duo); the
-                // light behind still runs edge to edge.
-                SafeArea(
-                  top: false,
-                  bottom: false,
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: (note) {
-                      if (note.depth == 0) {
-                        _cardGone.value =
-                            note.metrics.pixels > cardHeight * 0.8;
-                      }
-                      return false;
-                    },
-                    child: CustomScrollView(
-                      controller: _scroll,
-                      slivers: [
-                        // A plain bar: the back button, and the brand's name once the
-                        // card has scrolled away.
-                        if (CardsTabBar.nativeGlass)
-                          GlassBar.sliver(
-                            context,
-                            title: ValueListenableBuilder<bool>(
-                              valueListenable: _cardGone,
-                              builder: (context, gone, child) =>
-                                  AnimatedOpacity(
-                                    duration: CardsMotion.fast,
-                                    opacity: gone ? 1 : 0,
-                                    child: child,
-                                  ),
-                              child: NameText(brand.name, maxLines: 1),
-                            ),
-                            actions: [
-                              BrandShareButton.side(context, brand, item),
-                            ],
-                          )
-                        else
-                          SliverAppBar(
-                            pinned: true,
-                            // Clear over the light; solid once the card has gone under.
-                            backgroundColor: Colors.transparent,
-                            flexibleSpace: ValueListenableBuilder<bool>(
-                              valueListenable: _cardGone,
-                              builder: (context, gone, _) => AnimatedOpacity(
-                                duration: CardsMotion.fast,
-                                opacity: gone ? 1 : 0,
-                                child: ColoredBox(
-                                  color: theme.scaffoldBackgroundColor,
-                                ),
-                              ),
-                            ),
-                            automaticallyImplyLeading: false,
-                            leading: SideBack.active(context)
-                                ? null
-                                : const _CircleBack(),
-                            title: ValueListenableBuilder<bool>(
-                              valueListenable: _cardGone,
-                              builder: (context, gone, child) =>
-                                  AnimatedOpacity(
-                                    duration: CardsMotion.fast,
-                                    opacity: gone ? 1 : 0,
-                                    child: child,
-                                  ),
-                              child: NameText(brand.name, maxLines: 1),
-                            ),
-                            actions: [
-                              // In the side column instead, where there is one.
-                              if (!SideBack.active(context))
-                                BrandShareButton(brand: brand, item: item),
-                            ],
-                          ),
-                        SliverToBoxAdapter(
-                          child: BrandCardStage(
-                            brand: brand,
-                            width: cardWidth,
-                            light: light,
-                          ),
-                        ),
-                        SliverPadding(
-                          padding: const EdgeInsets.fromLTRB(
-                            CardsSpace.gutter,
-                            CardsSpace.sm,
-                            CardsSpace.gutter,
-                            140,
-                          ),
-                          sliver: SliverList.list(children: details),
-                        ),
-                      ],
+        child: BackdropGroup(
+          // The buy bar and the share button blur the page once between them:
+          // neither overlaps the other, and both paint after the page.
+          child: Scaffold(
+            extendBody: true,
+            body: SettledLight(
+              builder: (context, light) => Stack(
+                children: [
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: AmbientLight(
+                      brand: brand,
+                      light: light,
+                      scroll: _scroll,
+                      height: lightHeight,
                     ),
                   ),
-                ),
-              ],
+                  // Clear of a system column down one side (the iPhone Duo); the
+                  // light behind still runs edge to edge.
+                  SafeArea(
+                    top: false,
+                    bottom: false,
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: (note) {
+                        if (note.depth == 0) {
+                          _cardGone.value =
+                              note.metrics.pixels > cardHeight * 0.8;
+                        }
+                        return false;
+                      },
+                      child: CustomScrollView(
+                        controller: _scroll,
+                        slivers: [
+                          // A plain bar: the back button, and the brand's name once the
+                          // card has scrolled away.
+                          if (CardsTabBar.nativeGlass)
+                            GlassBar.sliver(
+                              context,
+                              title: ValueListenableBuilder<bool>(
+                                valueListenable: _cardGone,
+                                builder: (context, gone, child) =>
+                                    AnimatedOpacity(
+                                      duration: CardsMotion.fast,
+                                      opacity: gone ? 1 : 0,
+                                      child: child,
+                                    ),
+                                child: NameText(brand.name, maxLines: 1),
+                              ),
+                              actions: [
+                                BrandShareButton.side(context, brand, item),
+                              ],
+                            )
+                          else
+                            SliverAppBar(
+                              pinned: true,
+                              // Clear over the light; solid once the card has gone under.
+                              backgroundColor: Colors.transparent,
+                              flexibleSpace: ValueListenableBuilder<bool>(
+                                valueListenable: _cardGone,
+                                builder: (context, gone, _) => AnimatedOpacity(
+                                  duration: CardsMotion.fast,
+                                  opacity: gone ? 1 : 0,
+                                  child: ColoredBox(
+                                    color: theme.scaffoldBackgroundColor,
+                                  ),
+                                ),
+                              ),
+                              automaticallyImplyLeading: false,
+                              leading: SideBack.active(context)
+                                  ? null
+                                  : const _CircleBack(),
+                              title: ValueListenableBuilder<bool>(
+                                valueListenable: _cardGone,
+                                builder: (context, gone, child) =>
+                                    AnimatedOpacity(
+                                      duration: CardsMotion.fast,
+                                      opacity: gone ? 1 : 0,
+                                      child: child,
+                                    ),
+                                child: NameText(brand.name, maxLines: 1),
+                              ),
+                              actions: [
+                                // In the side column instead, where there is one.
+                                if (!SideBack.active(context))
+                                  BrandShareButton(brand: brand, item: item),
+                              ],
+                            ),
+                          SliverToBoxAdapter(
+                            child: BrandCardStage(
+                              brand: brand,
+                              width: cardWidth,
+                              light: light,
+                            ),
+                          ),
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(
+                              CardsSpace.gutter,
+                              CardsSpace.sm,
+                              CardsSpace.gutter,
+                              140,
+                            ),
+                            sliver: SliverList.list(children: details),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
+            bottomNavigationBar: buyBar,
           ),
-          bottomNavigationBar: buyBar,
         ),
       ),
     );
@@ -606,77 +623,81 @@ class _BrandPageState extends State<BrandPage> {
       child: SideBack(
         edgeToEdge: true,
         actions: [BrandShareButton.side(context, widget.brand, _item)],
-        child: Scaffold(
-          body: SettledLight(
-            builder: (context, light) => Stack(
-              children: [
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: AmbientLight(
-                    brand: widget.brand,
-                    light: light,
-                    scroll: _still,
-                    height: media.size.height,
-                  ),
-                ),
-                Padding(
-                  padding: EdgeInsets.only(
-                    left: padding.left,
-                    right: padding.right,
-                  ),
-                  child: MediaQuery.removePadding(
-                    context: context,
-                    removeLeft: true,
-                    removeRight: true,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Center(
-                            child: BrandCardStage(
-                              brand: widget.brand,
-                              width: cardWidth,
-                              light: light,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: Column(
-                            children: [
-                              Expanded(
-                                child: ListView(
-                                  controller: _scroll,
-                                  padding: EdgeInsets.fromLTRB(
-                                    CardsSpace.gutter,
-                                    padding.top + CardsSpace.xl,
-                                    CardsSpace.gutter,
-                                    CardsSpace.xl,
-                                  ),
-                                  children: details,
-                                ),
-                              ),
-                              ?_buyBar(floating: true),
-                            ],
-                          ),
-                        ),
-                      ],
+        child: BackdropGroup(
+          // The buy bar and the share button blur the page once between them:
+          // neither overlaps the other, and both paint after the page.
+          child: Scaffold(
+            body: SettledLight(
+              builder: (context, light) => Stack(
+                children: [
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: AmbientLight(
+                      brand: widget.brand,
+                      light: light,
+                      scroll: _still,
+                      height: media.size.height,
                     ),
                   ),
-                ),
-                if (!SideBack.active(context))
-                  PositionedDirectional(
-                    top: padding.top,
-                    start: rtl ? padding.right : padding.left,
-                    child: const _CircleBack(),
+                  Padding(
+                    padding: EdgeInsets.only(
+                      left: padding.left,
+                      right: padding.right,
+                    ),
+                    child: MediaQuery.removePadding(
+                      context: context,
+                      removeLeft: true,
+                      removeRight: true,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Center(
+                              child: BrandCardStage(
+                                brand: widget.brand,
+                                width: cardWidth,
+                                light: light,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Column(
+                              children: [
+                                Expanded(
+                                  child: ListView(
+                                    controller: _scroll,
+                                    padding: EdgeInsets.fromLTRB(
+                                      CardsSpace.gutter,
+                                      padding.top + CardsSpace.xl,
+                                      CardsSpace.gutter,
+                                      CardsSpace.xl,
+                                    ),
+                                    children: details,
+                                  ),
+                                ),
+                                ?_buyBar(floating: true),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                if (!SideBack.active(context))
-                  PositionedDirectional(
-                    top: padding.top,
-                    end: rtl ? padding.left : padding.right,
-                    child: BrandShareButton(brand: widget.brand, item: _item),
-                  ),
-              ],
+                  if (!SideBack.active(context))
+                    PositionedDirectional(
+                      top: padding.top,
+                      start: rtl ? padding.right : padding.left,
+                      child: const _CircleBack(),
+                    ),
+                  if (!SideBack.active(context))
+                    PositionedDirectional(
+                      top: padding.top,
+                      end: rtl ? padding.left : padding.right,
+                      child: BrandShareButton(brand: widget.brand, item: _item),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -768,7 +789,9 @@ class _CountryChip extends StatelessWidget {
 
   final String code;
   final bool selected;
-  final VoidCallback onTap;
+
+  /// Null when none of its cards is for sale: the chip is greyed out.
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -810,7 +833,9 @@ class _ChoiceChip extends StatelessWidget {
 
   final String label;
   final bool selected;
-  final VoidCallback onTap;
+
+  /// Null when none of its cards is for sale: the chip is greyed out.
+  final VoidCallback? onTap;
 
   /// What stands before the label, in the colour the chip writes in.
   final Widget Function(Color color) leading;
@@ -824,33 +849,37 @@ class _ChoiceChip extends StatelessWidget {
     return Pressable(
       onTap: onTap,
       semanticLabel: label,
-      child: AnimatedContainer(
+      child: AnimatedOpacity(
         duration: CardsMotion.fast,
-        padding: const EdgeInsets.symmetric(
-          horizontal: CardsSpace.lg,
-          vertical: 10,
-        ),
-        decoration: BoxDecoration(
-          color: selected
-              ? theme.colorScheme.onSurface
-              : theme.colorScheme.surface,
-          borderRadius: BorderRadius.circular(CardsRadii.pill),
-          border: Border.all(
+        opacity: onTap == null ? 0.4 : 1,
+        child: AnimatedContainer(
+          duration: CardsMotion.fast,
+          padding: const EdgeInsets.symmetric(
+            horizontal: CardsSpace.lg,
+            vertical: 10,
+          ),
+          decoration: BoxDecoration(
             color: selected
                 ? theme.colorScheme.onSurface
-                : theme.colorScheme.outline,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            leading(ink),
-            const SizedBox(width: CardsSpace.sm),
-            Text(
-              label,
-              style: theme.textTheme.labelLarge?.copyWith(color: ink),
+                : theme.colorScheme.surface,
+            borderRadius: BorderRadius.circular(CardsRadii.pill),
+            border: Border.all(
+              color: selected
+                  ? theme.colorScheme.onSurface
+                  : theme.colorScheme.outline,
             ),
-          ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              leading(ink),
+              const SizedBox(width: CardsSpace.sm),
+              Text(
+                label,
+                style: theme.textTheme.labelLarge?.copyWith(color: ink),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -1,3 +1,5 @@
+import 'package:flutter/widgets.dart';
+
 import '../result.dart';
 import '../../dependencies.dart';
 
@@ -48,6 +50,11 @@ void followPushToken(CardsDependencies dependencies) {
 
   session.addListener(sync);
   push.addListener(sync);
+  // A token the relay could not be told (no connection) is told on the next
+  // return to the app, not only at the next sign-in or token change: else
+  // the customer's "card ready" notifications never reach this phone. Once
+  // told, a resume costs nothing (the same token for the same session).
+  AppLifecycleListener(onResume: sync);
   push.tokenChanges.listen((_) {
     // Firebase replaced it: tell the relay the new one.
     told = null;

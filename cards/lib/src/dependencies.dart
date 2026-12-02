@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -92,6 +94,8 @@ class CardsDependencies {
     // A payment that went through is how the next checkout knows how this
     // customer pays.
     orders.onPaid = (order) => payments.paid(order);
+    // Signed out from elsewhere: nothing of the customer's stays here.
+    auth.onEnded = () => unawaited(forgetCustomer());
     // A link's campaign code is taken as the link arrives; a followed
     // campaign's own page opens after it.
     this.links.onOpen ??= this.attribution.openedLink;
@@ -101,6 +105,27 @@ class CardsDependencies {
 
   final EsimRepository esim;
   EsimCompatibility? _esimCompatibility;
+
+  /// Clears what this phone holds of the customer who just left: their
+  /// cards' codes, saved bank cards and wallets, top-up accounts, eSIMs and
+  /// orders. Each on its own: one store that fails must not keep the others
+  /// (it is cleared at the next sign-out).
+  Future<void> forgetCustomer() async {
+    for (final clear in [
+      vault.clear,
+      cards.clear,
+      payments.clear,
+      accounts.clear,
+      esim.clearKept,
+      orders.clearKept,
+    ]) {
+      try {
+        await clear();
+      } on Object {
+        // Left for the next sign-out.
+      }
+    }
+  }
 
   /// How the customer last paid, and the wallets' numbers they paid from.
   late final PaymentMemory payments = PaymentMemory(

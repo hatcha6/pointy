@@ -555,10 +555,17 @@ func (e *ESIMCatalogSync) once(ctx context.Context) {
 
 // esimPricing is what prices are worked out with right now.
 type esimPricing struct {
-	rate   *big.Rat
-	margin vouchers.Margin
-	rrp    *big.Rat
-	retail vouchers.ESIMRetail
+	// rate is the plain dollar rate; rates, each supplier's own where the
+	// funding-aware rate gives it one (what refilling that supplier costs, as
+	// FazerCards' cards are priced).
+	rate  *big.Rat
+	rates map[string]*big.Rat
+	// balances is what each eSIM supplier's prepaid balance was last known to
+	// hold, in dollars; a supplier missing here is not judged.
+	balances map[string]*big.Rat
+	margin   vouchers.Margin
+	rrp      *big.Rat
+	retail   vouchers.ESIMRetail
 	// promos are the operator's promotions, judged at now (esim_promos.go).
 	promos []control.ESIMPromo
 	now    time.Time
@@ -579,10 +586,57 @@ func (s HTTPServer) esimPricingNow(ctx context.Context) (esimPricing, bool) {
 	if rate == nil || rate.Sign() <= 0 {
 		return esimPricing{}, false
 	}
+	rates := map[string]*big.Rat{}
+	for _, supplier := range []string{vouchers.SupplierESIMAccess, vouchers.SupplierAiralo} {
+		if own, ok := settings.USDToLYDFrom(supplier, big.NewRat(1, 1)); ok && own.Sign() > 0 {
+			rates[supplier] = own
+		}
+	}
 	return esimPricing{
-		rate: rate, margin: settings.MarginFor(vouchers.ServiceKindCard), rrp: s.ESIM.rrpPercent(), retail: s.ESIM.Retail,
+		rate: rate, rates: rates, balances: s.esimBalances(),
+		margin: settings.MarginFor(vouchers.ServiceKindCard), rrp: s.ESIM.rrpPercent(), retail: s.ESIM.Retail,
 		promos: s.esimPromosNow(ctx), now: s.clock().Now(),
 	}, true
+}
+
+// esimBalances is each eSIM supplier's prepaid balance as last known. The
+// review account and test mode buy for show and are never short.
+func (s HTTPServer) esimBalances() map[string]*big.Rat {
+	out := map[string]*big.Rat{}
+	if s.Vouchers.TestMode {
+		return out
+	}
+	for _, key := range []string{vouchers.SupplierESIMAccess, vouchers.SupplierAiralo} {
+		reader, ok := s.Vouchers.Suppliers[key].(vouchers.BalanceReader)
+		if !ok {
+			continue
+		}
+		amount, currency, _, known := reader.LastBalance()
+		if known && amount != nil && strings.EqualFold(currency, "USD") {
+			out[key] = amount
+		}
+	}
+	return out
+}
+
+// rateFor is the rate a plan's dollars are priced at.
+func (p esimPricing) rateFor(plan esimPlan) *big.Rat {
+	if own, ok := p.rates[planSupplier(plan)]; ok {
+		return own
+	}
+	return p.rate
+}
+
+// affordable says whether the plan's supplier holds enough to buy it now. A
+// plan the balance cannot pay for is shown, but not sold: the customer would
+// pay, the supplier refuse, and the money come back as credit.
+func (p esimPricing) affordable(plan esimPlan) bool {
+	balance, known := p.balances[planSupplier(plan)]
+	if !known {
+		return true
+	}
+	cost := vouchers.AiraloDollars(plan.NetUSD)
+	return cost == nil || balance.Cmp(cost) >= 0
 }
 
 // price is what a plan sells for now, by its supplier's rule: Airalo's at a
@@ -592,9 +646,9 @@ func (s HTTPServer) esimPricingNow(ctx context.Context) (esimPricing, bool) {
 func (p esimPricing) price(plan esimPlan) (*big.Rat, bool) {
 	net, retail := vouchers.AiraloDollars(plan.NetUSD), vouchers.AiraloDollars(plan.RetailUSD)
 	if planSupplier(plan) == vouchers.SupplierESIMAccess {
-		return vouchers.ESIMRetailPrice(net, retail, p.rate, p.margin, p.retail)
+		return vouchers.ESIMRetailPrice(net, retail, p.rateFor(plan), p.margin, p.retail)
 	}
-	return vouchers.ESIMPrice(net, retail, p.rate, p.margin, p.rrp)
+	return vouchers.ESIMPrice(net, retail, p.rateFor(plan), p.margin, p.rrp)
 }
 
 func ratText(value *big.Rat) string {
@@ -606,7 +660,16 @@ func ratText(value *big.Rat) string {
 
 func (p esimPricing) fingerprint() string {
 	raw, _ := json.Marshal(p.margin)
-	return p.rate.RatString() + "|" + p.rrp.RatString() + "|" + string(raw) + "|" +
+	keys := make([]string, 0, len(p.rates)+len(p.balances))
+	for key, rate := range p.rates {
+		keys = append(keys, "r:"+key+"="+rate.RatString())
+	}
+	for key, balance := range p.balances {
+		// Whole cents: the shelf moves with what can be sold, not every read.
+		keys = append(keys, "b:"+key+"="+balance.FloatString(2))
+	}
+	sort.Strings(keys)
+	return p.rate.RatString() + "|" + strings.Join(keys, ",") + "|" + p.rrp.RatString() + "|" + string(raw) + "|" +
 		ratText(p.retail.FallbackPercent) + "|" + ratText(p.retail.MinPrice) + "|" + ratText(p.retail.Step) +
 		"|" + p.promoFingerprint()
 }
@@ -662,6 +725,9 @@ func (s HTTPServer) handleESIMDestinations(w http.ResponseWriter, r *http.Reques
 				from = &offer
 			}
 			entry := map[string]any{"mb": plan.AmountMB, "days": plan.Days, "price": control.FormatWalletAmount(offer.Price)}
+			if !pricing.affordable(plan) {
+				entry["available"] = false
+			}
 			if plan.Unlimited {
 				entry["unlimited"] = true
 			}
@@ -769,6 +835,7 @@ func (s HTTPServer) handleESIMDestination(w http.ResponseWriter, r *http.Request
 			"other_info":          plan.OtherInfo,
 		}
 		offer.fields(row, "price")
+		row["available"] = pricing.affordable(plan)
 		plans = append(plans, row)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

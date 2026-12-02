@@ -13,6 +13,7 @@ import '../../../data/models/product_query.dart';
 import '../../../data/models/product_unit.dart';
 import '../../../data/models/product_variant.dart';
 import '../../../data/models/product_variant_page.dart';
+import '../../../data/models/purchase_duplicate_lines.dart';
 import '../../../data/models/purchase_submission.dart';
 import '../../../data/models/purchase_suggestion.dart';
 import '../../../data/models/receipt_capture.dart';
@@ -604,23 +605,32 @@ class PurchaseViewModel extends ChangeNotifier {
       return;
     }
 
-    final index = _draft.indexWhere((line) => line.variant.id == variant.id);
-    final previousQuantity = index == -1 ? 0.0 : _draft[index].quantity;
-    if (index == -1) {
-      // A scanned packaging barcode dictates the line's unit; otherwise the
-      // product's configured default purchase unit applies.
-      final lineUnit = (unit != null && unit.isPurchasable)
-          ? unit
-          : _defaultPurchaseUnit(variant);
-      final lineFactor = lineUnit?.factorToBase ?? 1;
-      // The fetched cost is per BASE unit; the line's cost is per its own
-      // unit, so a carton line starts at base × pieces-per-carton. An
-      // explicitly passed cost is already in the line's unit.
-      final cost =
-          unitCost ?? (await _lastCostForVariant(variant)) * lineFactor;
+    int indexOfVariant() =>
+        _draft.indexWhere((line) => line.variant.id == variant.id);
+
+    // A scanned packaging barcode dictates the line's unit; otherwise the
+    // product's configured default purchase unit applies.
+    final lineUnit = (unit != null && unit.isPurchasable)
+        ? unit
+        : _defaultPurchaseUnit(variant);
+    final lineFactor = lineUnit?.factorToBase ?? 1;
+    // The fetched cost is per BASE unit; the line's cost is per its own unit,
+    // so a carton line starts at base × pieces-per-carton. An explicitly
+    // passed cost is already in the line's unit.
+    var newLineCost = unitCost;
+    if (newLineCost == null && indexOfVariant() == -1) {
+      newLineCost = (await _lastCostForVariant(variant)) * lineFactor;
       if (_isSubmitting) {
         return;
       }
+    }
+    // Looked up only now, after the cost lookup: a second tap during that
+    // wait has already added this variant's line, and the server refuses an
+    // order that names a variant twice — so this tap joins that line.
+    final index = indexOfVariant();
+    final previousQuantity = index == -1 ? 0.0 : _draft[index].quantity;
+    if (index == -1) {
+      final cost = newLineCost ?? 0;
       _draft.add(
         PurchaseDraftLine(
           variant: variant,
@@ -1468,6 +1478,10 @@ class PurchaseViewModel extends ChangeNotifier {
     if (_draft.isEmpty || supplier == null || _isSubmitting) {
       return Error(Exception('purchase draft is not ready'));
     }
+    final duplicates = _refuseDuplicateLines(supplier);
+    if (duplicates != null) {
+      return Error(duplicates);
+    }
 
     _isSubmitting = true;
     _submitStep = PurchaseSubmitStep.create;
@@ -1607,6 +1621,10 @@ class PurchaseViewModel extends ChangeNotifier {
         _isSubmitting) {
       return Error(Exception('purchase draft is not ready to save'));
     }
+    final duplicates = _refuseDuplicateLines(supplier);
+    if (duplicates != null) {
+      return Error(duplicates);
+    }
 
     _isSubmitting = true;
     _submitStep = PurchaseSubmitStep.save;
@@ -1647,9 +1665,8 @@ class PurchaseViewModel extends ChangeNotifier {
   Future<List<PurchaseDraftLine>> _draftLinesForOrder(
     PurchaseOrder order,
   ) async {
-    final productIds = <int>{
-      for (final line in order.lines) line.productId,
-    }.toList(growable: false);
+    final productIds = <int>{for (final line in order.lines) line.productId}
+        .toList(growable: false);
     final products = await _productsForOrderLines(productIds);
 
     final lines = <PurchaseDraftLine>[];
@@ -2516,13 +2533,31 @@ class PurchaseViewModel extends ChangeNotifier {
   /// 49 `submit_failed` events carrying no status and no reason, against a
   /// backend that had returned a specific 400 every time. An error event that
   /// cannot say why is barely an event.
+  /// Stops a draft that names a product twice before it is sent — the server
+  /// refuses it every time, and a generic failure invites endless retries.
+  PurchaseDuplicateLinesException? _refuseDuplicateLines(
+    SupplierContact supplier,
+  ) {
+    final names = purchaseDuplicateLineNames(_draft);
+    if (names.isEmpty) {
+      return null;
+    }
+    final error = PurchaseDuplicateLinesException(names);
+    // A previous attempt's cost warnings no longer describe this refusal.
+    _costWarnings = const [];
+    _trackDraftSubmitFailed(supplier, error);
+    return error;
+  }
+
   void _trackDraftSubmitFailed(SupplierContact supplier, [Object? error]) {
     final analyticsEngine = _analyticsEngine;
     if (analyticsEngine == null) {
       return;
     }
     final statusCode = apiStatusCode(error);
-    final detail = apiErrorDetail(error);
+    final detail = error is PurchaseDuplicateLinesException
+        ? 'duplicate_lines: ${error.productNames.join(' | ')}'
+        : apiErrorDetail(error);
     unawaited(
       analyticsEngine.track(
         AnalyticsEventDraft.audit(

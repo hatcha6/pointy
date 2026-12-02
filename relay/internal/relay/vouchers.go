@@ -644,7 +644,7 @@ func (s HTTPServer) placeCardPurchase(
 		refusal.write(w)
 		return
 	}
-	ranking := s.Vouchers.rankSuppliers(located, offers, settings)
+	ranking := s.Vouchers.rankSuppliersFor(located, offers, settings, request.Quantity)
 	if buyer.company() {
 		// The company's own stock is the company's already: it buys from
 		// its suppliers.

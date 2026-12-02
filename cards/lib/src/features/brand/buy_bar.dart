@@ -118,7 +118,7 @@ class BuyBar extends StatelessWidget {
           ),
           child: ClipRRect(
             borderRadius: radius,
-            child: BackdropFilter(
+            child: BackdropFilter.grouped(
               filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -144,7 +144,7 @@ class BuyBar extends StatelessWidget {
       );
     }
     return ClipRect(
-      child: BackdropFilter(
+      child: BackdropFilter.grouped(
         filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
         child: Container(
           decoration: BoxDecoration(

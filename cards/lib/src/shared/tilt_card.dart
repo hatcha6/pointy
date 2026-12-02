@@ -87,8 +87,17 @@ class _TiltCardState extends State<TiltCard>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _follow();
+  }
+
+  /// The sensor is listened to only while the card can be seen: not under
+  /// another page (the brand page stays up beneath checkout, the order page
+  /// and the reveal), and not while the app is out of sight. Each reading is
+  /// a message on the UI thread, about fifty a second.
+  void _follow() {
     final still = MediaQuery.disableAnimationsOf(context);
-    if (still) {
+    final covered = !TickerMode.valuesOf(context).enabled;
+    if (still || covered || _away) {
       _stop();
     } else {
       _readings ??= TiltCard.source()?.listen(
@@ -99,8 +108,26 @@ class _TiltCardState extends State<TiltCard>
     }
   }
 
+  bool _away = false;
+  late final AppLifecycleListener _lifecycle = AppLifecycleListener(
+    onStateChange: (state) {
+      final away = state != AppLifecycleState.resumed;
+      if (away != _away && mounted) {
+        _away = away;
+        _follow();
+      }
+    },
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle;
+  }
+
   @override
   void dispose() {
+    _lifecycle.dispose();
     _stop();
     _ticker.dispose();
     _tilt.dispose();

@@ -387,9 +387,29 @@
       }
     }
   },
-  "errItemUnavailable": "هذا الكرت غير متوفر الآن.",
+  "errItemUnavailable": "هذا الكرت غير متوفر الآن، ولم يُخصم أي مبلغ. جرّب فئة أخرى أو عُد لاحقاً.",
   "@errItemUnavailable": {
-    "description": "Card cannot be bought now."
+    "description": "Card cannot be bought now (out of stock at the supplier); nothing was charged."
+  },
+  "itemUnavailableAction": "غير متوفر الآن",
+  "@itemUnavailableAction": {
+    "description": "Disabled pay button once the relay said the card cannot be bought."
+  },
+  "errMethodUnavailable": "طريقة الدفع هذه متوقفة الآن. اختر طريقة أخرى.",
+  "@errMethodUnavailable": {
+    "description": "The payment gateway turned this payment method off."
+  },
+  "errPayerRejected": "لم يقبل مزوّد الدفع هذا الحساب. تأكد من الرقم أو اختر طريقة أخرى. لم يُخصم شيء.",
+  "@errPayerRejected": {
+    "description": "The payer's wallet provider refused the number or account at the start; nothing was charged."
+  },
+  "unavailableTitle": "الكرت غير متوفر الآن",
+  "@unavailableTitle": {
+    "description": "Order page: the order was closed before payment because the card ran out."
+  },
+  "unavailableBody": "نفد هذا الكرت قبل الدفع، فلم يُخصم أي مبلغ. جرّب فئة أخرى أو عُد لاحقاً.",
+  "@unavailableBody": {
+    "description": "Order page body for an order closed before payment because the card ran out."
   },
   "errPaymentFailed": "تعذّر بدء الدفع. حاول مجدداً أو اختر طريقة أخرى.",
   "@errPaymentFailed": {
@@ -570,6 +590,14 @@
   "codesPendingBody": "الكرت مدفوع ومحفوظ. سيظهر رقمه السري هنا خلال لحظات.",
   "@codesPendingBody": {
     "description": "Codes pending explanation."
+  },
+  "codesLateBody": "الكرت مدفوع ومحفوظ، لكن رمزه يتأخر من المورّد. سيظهر في «كروتي» فور وصوله.",
+  "@codesLateBody": {
+    "description": "The paid card's code has not arrived after waiting on the reveal page; offered with a retry."
+  },
+  "offersLoadFailedTitle": "تعذّر تحميل العروض",
+  "@offersLoadFailedTitle": {
+    "description": "Offers page title when the offers could not be read (no connection)."
   },
   "filterUnused": "غير مستخدم",
   "@filterUnused": {
@@ -841,6 +869,50 @@
   "cardVerifyBody": "أرسل بنكك رمزاً إلى هاتفك. أدخله في صفحة البنك أدناه لإتمام الدفع.",
   "cardVerifyCancel": "إلغاء",
   "cardErrDeclined": "رفض البنك العملية. تأكّد من بيانات البطاقة ورصيدها، أو جرّب بطاقة أخرى.",
+  "cardDeclinedNotHonoured": "رفض بنكك العملية دون ذكر السبب، وغالباً لأن البطاقة غير مفعّلة للدفع عبر الإنترنت. تواصل مع بنكك لتفعيلها، أو جرّب بطاقة أخرى.",
+  "@cardDeclinedNotHonoured": {
+    "description": "The card's bank refused with \u00abDo Not Honour\u00bb (ISO 05): no reason given."
+  },
+  "cardDeclinedFunds": "الرصيد في بطاقتك لا يكفي لهذه العملية. اشحنها أو جرّب بطاقة أخرى.",
+  "@cardDeclinedFunds": {
+    "description": "The card's bank refused for insufficient funds."
+  },
+  "cardDeclinedExpiredCard": "انتهت صلاحية هذه البطاقة. استخدم بطاقة أخرى.",
+  "@cardDeclinedExpiredCard": {
+    "description": "The card's bank refused an expired card."
+  },
+  "cardDeclinedInvalidCard": "لم يتعرّف بنكك على هذه البطاقة. تحقّق من رقمها وأعد المحاولة.",
+  "@cardDeclinedInvalidCard": {
+    "description": "The card's bank does not know the card number."
+  },
+  "cardDeclinedNotEnabledOnline": "بطاقتك غير مفعّلة للشراء عبر الإنترنت. فعّلها من تطبيق بنكك أو بالاتصال به أو من أحد فروعه، ثم أعد المحاولة. لم يُخصم شيء.",
+  "@cardDeclinedNotEnabledOnline": {
+    "description": "The card's bank says the card is not activated for online purchases."
+  },
+  "cardDeclinedNotPermitted": "بنكك لا يسمح بالدفع عبر الإنترنت بهذه البطاقة. تواصل معه لتفعيله، أو جرّب بطاقة أخرى.",
+  "@cardDeclinedNotPermitted": {
+    "description": "The card's bank does not permit this kind of transaction."
+  },
+  "cardDeclinedRestricted": "هذه البطاقة مقيّدة لدى بنكك. تواصل معه، أو جرّب بطاقة أخرى.",
+  "@cardDeclinedRestricted": {
+    "description": "The card's bank says the card is restricted."
+  },
+  "cardDeclinedOverLimit": "تتجاوز العملية الحدّ المسموح لبطاقتك. تواصل مع بنكك، أو جرّب بطاقة أخرى.",
+  "@cardDeclinedOverLimit": {
+    "description": "The card's bank refused over a limit."
+  },
+  "cardDeclinedBankUnavailable": "نظام بنكك لا يستجيب الآن، ولم يُخصم شيء. حاول بعد قليل.",
+  "@cardDeclinedBankUnavailable": {
+    "description": "The card's bank is unavailable."
+  },
+  "cardDeclinedBlocked": "لا يمكن الدفع بهذه البطاقة. تواصل مع بنكك.",
+  "@cardDeclinedBlocked": {
+    "description": "The card's bank reports the card lost, stolen or blocked."
+  },
+  "cardDeclinedAuthentication": "لم ينجح التحقق من بنكك، ولم يُخصم شيء. أعد المحاولة وأدخل الرمز الذي يصلك من البنك.",
+  "@cardDeclinedAuthentication": {
+    "description": "The card's bank verification (its code) failed."
+  },
   "cardErrExpiry": "تاريخ انتهاء البطاقة غير صحيح.",
   "cardErrNetwork": "تعذّر الوصول إلى بوابة الدفع. تحقّق من الإنترنت وحاول مجدداً.",
   "cardErrVerification": "لم يكتمل التأكيد من بنكك، ولم يُخصم شيء. حاول مجدداً.",
@@ -1116,6 +1188,14 @@
   "pasteAction": "لصق",
   "@pasteAction": {
     "description": "Paste from the clipboard."
+  },
+  "pasteCode": "لصق الرمز",
+  "@pasteCode": {
+    "description": "Button under the one-time code boxes that pastes the code from the clipboard."
+  },
+  "pasteNoCode": "لا يوجد رمز في الحافظة. انسخ الرسالة أو الرمز ثم حاول مجدداً.",
+  "@pasteNoCode": {
+    "description": "Shown when the clipboard holds no digits to paste into the one-time code."
   },
   "pasteFailed": "تعذّر اللصق من الحافظة. الصق داخل الخانة مباشرة.",
   "@pasteFailed": {

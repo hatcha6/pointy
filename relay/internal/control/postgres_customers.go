@@ -35,14 +35,14 @@ func scanCustomer(row pgx.Row) (Customer, error) {
 }
 
 const selectCustomerSessionColumns = `id, customer_id, access_hash, refresh_hash, previous_refresh_hash,
-	rotated_at, device_id, device_name, platform, created_at, last_seen_at, access_expires_at, expires_at, push_token`
+	rotated_at, rotation_confirmed_at, device_id, device_name, platform, created_at, last_seen_at, access_expires_at, expires_at, push_token`
 
 func scanCustomerSession(row pgx.Row) (CustomerSession, error) {
 	var session CustomerSession
-	var rotatedAt *time.Time
+	var rotatedAt, confirmedAt *time.Time
 	if err := row.Scan(
 		&session.ID, &session.CustomerID, &session.AccessHash, &session.RefreshHash, &session.PreviousRefreshHash,
-		&rotatedAt, &session.DeviceID, &session.DeviceName, &session.Platform, &session.CreatedAt,
+		&rotatedAt, &confirmedAt, &session.DeviceID, &session.DeviceName, &session.Platform, &session.CreatedAt,
 		&session.LastSeenAt, &session.AccessExpiresAt, &session.ExpiresAt, &session.PushToken,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -52,6 +52,10 @@ func scanCustomerSession(row pgx.Row) (CustomerSession, error) {
 	}
 	if rotatedAt != nil {
 		session.RotatedAt = rotatedAt.UTC()
+	}
+	if confirmedAt != nil {
+		confirmed := confirmedAt.UTC()
+		session.RotationConfirmedAt = &confirmed
 	}
 	session.CreatedAt = session.CreatedAt.UTC()
 	session.LastSeenAt = session.LastSeenAt.UTC()
@@ -64,11 +68,12 @@ func scanCustomerSession(row pgx.Row) (CustomerSession, error) {
 // never asked reads as the zero state.
 func lockCustomerOTPTx(ctx context.Context, tx pgx.Tx, phone string) (customerOTP, bool, error) {
 	otp := customerOTP{Phone: phone}
-	var sentAt, expiresAt *time.Time
+	var sentAt, expiresAt, usedAt *time.Time
 	err := tx.QueryRow(ctx,
-		`SELECT code_hash, attempts, sent_at, expires_at, day, sends
+		`SELECT code_hash, attempts, sent_at, expires_at, day, sends, used_hash, used_device, used_at
 		FROM relay_customer_otps WHERE phone = $1 FOR UPDATE`, phone,
-	).Scan(&otp.CodeHash, &otp.Attempts, &sentAt, &expiresAt, &otp.Day, &otp.Sends)
+	).Scan(&otp.CodeHash, &otp.Attempts, &sentAt, &expiresAt, &otp.Day, &otp.Sends,
+		&otp.UsedHash, &otp.UsedDevice, &usedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return otp, false, nil
 	}
@@ -81,28 +86,39 @@ func lockCustomerOTPTx(ctx context.Context, tx pgx.Tx, phone string) (customerOT
 	if expiresAt != nil {
 		otp.ExpiresAt = expiresAt.UTC()
 	}
+	if usedAt != nil {
+		otp.UsedAt = usedAt.UTC()
+	}
 	return otp, true, nil
 }
 
 func writeCustomerOTPTx(ctx context.Context, tx pgx.Tx, otp customerOTP) error {
-	var sentAt, expiresAt *time.Time
+	var sentAt, expiresAt, usedAt *time.Time
 	if !otp.SentAt.IsZero() {
 		sentAt = &otp.SentAt
 	}
 	if !otp.ExpiresAt.IsZero() {
 		expiresAt = &otp.ExpiresAt
 	}
+	if !otp.UsedAt.IsZero() {
+		usedAt = &otp.UsedAt
+	}
 	_, err := tx.Exec(ctx,
-		`INSERT INTO relay_customer_otps (phone, code_hash, attempts, sent_at, expires_at, day, sends)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		`INSERT INTO relay_customer_otps (phone, code_hash, attempts, sent_at, expires_at, day, sends,
+			used_hash, used_device, used_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		ON CONFLICT (phone) DO UPDATE SET
 			code_hash = EXCLUDED.code_hash,
 			attempts = EXCLUDED.attempts,
 			sent_at = EXCLUDED.sent_at,
 			expires_at = EXCLUDED.expires_at,
 			day = EXCLUDED.day,
-			sends = EXCLUDED.sends`,
+			sends = EXCLUDED.sends,
+			used_hash = EXCLUDED.used_hash,
+			used_device = EXCLUDED.used_device,
+			used_at = EXCLUDED.used_at`,
 		otp.Phone, otp.CodeHash, otp.Attempts, sentAt, expiresAt, otp.Day, otp.Sends,
+		otp.UsedHash, otp.UsedDevice, usedAt,
 	)
 	return err
 }
@@ -150,7 +166,7 @@ func (s *PostgresStore) CancelCustomerOTP(ctx context.Context, phone, codeHash s
 	return err
 }
 
-func (s *PostgresStore) VerifyCustomerOTP(ctx context.Context, phone, codeHash string, maxAttempts int) (Customer, bool, error) {
+func (s *PostgresStore) VerifyCustomerOTP(ctx context.Context, phone, codeHash, device string, maxAttempts int) (Customer, bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Customer{}, false, err
@@ -164,7 +180,7 @@ func (s *PostgresStore) VerifyCustomerOTP(ctx context.Context, phone, codeHash s
 		return Customer{}, false, ErrCustomerOTPExpired
 	}
 	now := s.clock.Now().UTC()
-	next, verdict := otp.verify(codeHash, maxAttempts, now)
+	next, verdict := otp.verify(codeHash, device, maxAttempts, now)
 	if err := writeCustomerOTPTx(ctx, tx, next); err != nil {
 		return Customer{}, false, err
 	}
@@ -241,6 +257,15 @@ func (s *PostgresStore) CreateCustomerSession(ctx context.Context, session Custo
 	); err != nil {
 		return CustomerSession{}, err
 	}
+	if session.DeviceID != "" {
+		// The same device signing in again: its earlier session goes.
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM relay_customer_sessions WHERE customer_id = $1 AND device_id = $2`,
+			session.CustomerID, session.DeviceID,
+		); err != nil {
+			return CustomerSession{}, err
+		}
+	}
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM relay_customer_sessions WHERE id IN (
 			SELECT id FROM relay_customer_sessions WHERE customer_id = $1
@@ -285,6 +310,18 @@ func (s *PostgresStore) CustomerByAccessToken(ctx context.Context, accessHash st
 	if err != nil {
 		return Customer{}, CustomerSession{}, err
 	}
+	if needsRotationConfirmed(session) {
+		// The first use of a rotated pair: the device has it, so the
+		// refresh token it replaced is spent. Once per rotation.
+		now := s.clock.Now().UTC()
+		if _, err := s.pool.Exec(ctx,
+			`UPDATE relay_customer_sessions SET rotation_confirmed_at = $3
+			WHERE id = $1 AND access_hash = $2 AND rotation_confirmed_at IS NULL`,
+			session.ID, accessHash, now); err != nil {
+			return Customer{}, CustomerSession{}, err
+		}
+		session.RotationConfirmedAt = &now
+	}
 	return customer, session, nil
 }
 
@@ -316,7 +353,7 @@ func (s *PostgresStore) RefreshCustomerSession(ctx context.Context, refreshHash 
 		}
 		return CustomerSession{}, verdict
 	}
-	session = rotateCustomerSession(session, next, now)
+	session = rotateCustomerSession(session, refreshHash, next, now)
 	var rotatedAt *time.Time
 	if !session.RotatedAt.IsZero() {
 		rotatedAt = &session.RotatedAt
@@ -324,7 +361,7 @@ func (s *PostgresStore) RefreshCustomerSession(ctx context.Context, refreshHash 
 	stored, err := scanCustomerSession(tx.QueryRow(ctx,
 		`UPDATE relay_customer_sessions SET
 			access_hash = $2, refresh_hash = $3, previous_refresh_hash = $4, rotated_at = $5,
-			last_seen_at = $6, access_expires_at = $7, expires_at = $8
+			rotation_confirmed_at = NULL, last_seen_at = $6, access_expires_at = $7, expires_at = $8
 		WHERE id = $1 AND EXISTS (
 			SELECT 1 FROM relay_customers c WHERE c.id = customer_id AND c.deleted_at IS NULL)
 		RETURNING `+selectCustomerSessionColumns,

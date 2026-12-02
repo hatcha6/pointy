@@ -40,6 +40,7 @@ class RelayApi {
     this.timeout = const Duration(seconds: 25),
     this.idleTimeout = const Duration(seconds: 20),
     this.transferLimit = const Duration(minutes: 3),
+    this.retryDelays = defaultRetryDelays,
   }) : _client = client ?? http.Client();
 
   final Uri baseUrl;
@@ -58,6 +59,19 @@ class RelayApi {
 
   /// The longest an answer may take to arrive whole, however steadily.
   final Duration transferLimit;
+
+  /// The waits before asking again, one per retry, when a request that is
+  /// safe to repeat (a GET, or a POST that names its idempotency key) could
+  /// not get through or found the relay busy (502/503/504). Mobile data
+  /// drops a connection now and then: one dropped connection must not be
+  /// an error page. Retried only while the first try started less than
+  /// [timeout] ago, so a dead line still gives up in about [timeout].
+  final List<Duration> retryDelays;
+
+  static const defaultRetryDelays = [
+    Duration(milliseconds: 700),
+    Duration(milliseconds: 1800),
+  ];
   Future<bool?>? _refreshing;
 
   /// Called when the session ended under the app (refresh refused): the app
@@ -120,12 +134,16 @@ class RelayApi {
 
   /// [bearer] sends that access token as it is, whatever session is stored
   /// (or none): the sign-out that follows a session already forgotten here.
+  /// [idempotent]: the relay answers a repeat of this POST with the first
+  /// one's outcome (an order's idempotency key), so a connection that
+  /// dropped is asked again like a GET.
   Future<Map<String, dynamic>> post(
     String path, {
     Object? body,
     bool signedIn = false,
     bool withSession = false,
     String? bearer,
+    bool idempotent = false,
   }) => _send(
     'POST',
     path,
@@ -133,6 +151,7 @@ class RelayApi {
     signedIn: signedIn,
     withSession: withSession,
     headers: bearer == null ? null : {'Authorization': 'Bearer $bearer'},
+    idempotent: idempotent,
   );
 
   Future<Map<String, dynamic>> put(
@@ -141,8 +160,12 @@ class RelayApi {
     bool signedIn = false,
   }) => _send('PUT', path, body: body ?? const {}, signedIn: signedIn);
 
-  Future<Map<String, dynamic>> delete(String path, {bool signedIn = true}) =>
-      _send('DELETE', path, signedIn: signedIn);
+  /// [idempotent]: deleting it twice ends as deleting it once.
+  Future<Map<String, dynamic>> delete(
+    String path, {
+    bool signedIn = true,
+    bool idempotent = false,
+  }) => _send('DELETE', path, signedIn: signedIn, idempotent: idempotent);
 
   /// A raw GET for callers that read headers (the catalog's ETag).
   Future<http.Response> getRaw(
@@ -166,22 +189,49 @@ class RelayApi {
     // refreshed for this, and never what decides the answer: a token the
     // relay will not take is asked again unsigned.
     final token = withSession ? (await sessions.read())?.accessToken ?? '' : '';
-    try {
-      final answer = await _read(
-        await _client
-            .send(build(signed: withSession, token: token))
-            .timeout(timeout),
-      );
-      if (answer.statusCode == 401 && token.isNotEmpty) {
-        return await _read(
-          await _client.send(build(signed: false)).timeout(timeout),
+    final answer = await _exchange(
+      () => build(signed: withSession, token: token),
+      retry: true,
+    );
+    if (answer.statusCode == 401 && token.isNotEmpty) {
+      return _exchange(() => build(signed: false), retry: true);
+    }
+    return answer;
+  }
+
+  /// Sends the request [build] makes and reads its answer whole. With
+  /// [retry], a connection that failed or a relay that answered busy is
+  /// asked again after [retryDelays] (see there). A network failure is a
+  /// [RelayApiException] with status 0.
+  Future<http.Response> _exchange(
+    http.BaseRequest Function() build, {
+    required bool retry,
+  }) async {
+    final started = Stopwatch()..start();
+    for (var attempt = 0; ; attempt++) {
+      final again =
+          retry && attempt < retryDelays.length && started.elapsed < timeout;
+      try {
+        final response = await _read(
+          await _client.send(build()).timeout(timeout),
         );
+        if (again && _busy.contains(response.statusCode)) {
+          await Future<void>.delayed(retryDelays[attempt]);
+          continue;
+        }
+        return response;
+      } on Exception {
+        if (!again || started.elapsed >= timeout) {
+          throw const RelayApiException(status: 0, code: 'network');
+        }
+        await Future<void>.delayed(retryDelays[attempt]);
       }
-      return answer;
-    } on Exception {
-      throw const RelayApiException(status: 0, code: 'network');
     }
   }
+
+  /// Answers of a relay (or the proxy before it) busy for a moment: a
+  /// deploy, a restart. Asked again where the request is safe to repeat.
+  static const _busy = {502, 503, 504};
 
   Future<Map<String, dynamic>> _send(
     String method,
@@ -193,15 +243,12 @@ class RelayApi {
     Map<String, String>? headers,
     Map<String, String>? answered,
     bool retried = false,
+    bool idempotent = false,
   }) async {
-    final request = http.Request(method, resolve(path, query));
-    request.headers['Accept'] = 'application/json';
-    if (headers != null) {
-      request.headers.addAll(headers);
-    }
-    if (body != null) {
-      request.headers['Content-Type'] = 'application/json';
-      request.body = jsonEncode(body);
+    final encoded = body == null ? null : jsonEncode(body);
+    final sent = <String, String>{'Accept': 'application/json', ...?headers};
+    if (encoded != null) {
+      sent['Content-Type'] = 'application/json';
     }
     var sentSession = false;
     if (signedIn || withSession) {
@@ -211,16 +258,18 @@ class RelayApi {
           throw const RelayApiException(status: 401, code: 'unauthorized');
         }
       } else {
-        request.headers['Authorization'] = 'Bearer ${session.accessToken}';
+        sent['Authorization'] = 'Bearer ${session.accessToken}';
         sentSession = true;
       }
     }
-    final http.Response response;
-    try {
-      response = await _read(await _client.send(request).timeout(timeout));
-    } on Exception {
-      throw const RelayApiException(status: 0, code: 'network');
-    }
+    final response = await _exchange(() {
+      final request = http.Request(method, resolve(path, query))
+        ..headers.addAll(sent);
+      if (encoded != null) {
+        request.body = encoded;
+      }
+      return request;
+    }, retry: method == 'GET' || idempotent);
     final decoded = _decode(response.body);
     if (response.statusCode >= 200 && response.statusCode < 300) {
       answered?.addAll(response.headers);
@@ -250,6 +299,7 @@ class RelayApi {
           headers: headers,
           answered: answered,
           retried: true,
+          idempotent: idempotent,
         );
       }
     }

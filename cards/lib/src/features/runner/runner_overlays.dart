@@ -312,8 +312,20 @@ class _HintState extends State<_Hint> with SingleTickerProviderStateMixin {
     }
   }
 
+  /// Made once: a curve made in build stays on [_breath] after the next
+  /// build, one more listener at each.
+  late final CurvedAnimation _curve = CurvedAnimation(
+    parent: _breath,
+    curve: Curves.easeInOut,
+  );
+  late final Animation<double> _scale = Tween(
+    begin: 0.97,
+    end: 1.03,
+  ).animate(_curve);
+
   @override
   void dispose() {
+    _curve.dispose();
     _breath.dispose();
     super.dispose();
   }
@@ -322,10 +334,7 @@ class _HintState extends State<_Hint> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return ScaleTransition(
-      scale: Tween(
-        begin: 0.97,
-        end: 1.03,
-      ).animate(CurvedAnimation(parent: _breath, curve: Curves.easeInOut)),
+      scale: _scale,
       child: _Panel(
         children: [
           Row(

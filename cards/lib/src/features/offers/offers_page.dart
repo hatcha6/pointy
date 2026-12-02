@@ -92,6 +92,17 @@ class OffersPage extends StatelessWidget {
                               radius: CardsRadii.card,
                             ),
                           )
+                      else if (list.isEmpty && offers.failed)
+                        Padding(
+                          padding: const EdgeInsets.only(top: CardsSpace.huge),
+                          child: EmptyState(
+                            icon: Icons.cloud_off_rounded,
+                            title: l10n.offersLoadFailedTitle,
+                            body: l10n.errorNetwork,
+                            actionLabel: l10n.retryAction,
+                            onAction: offers.refresh,
+                          ),
+                        )
                       else if (list.isEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: CardsSpace.huge),

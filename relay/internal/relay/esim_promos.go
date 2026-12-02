@@ -124,7 +124,7 @@ func (p esimPricing) offer(destination string, plan esimPlan) (esimOffer, bool) 
 	if net == nil {
 		return offer, true
 	}
-	floor, ok := p.margin.Prices(new(big.Rat).Mul(net, p.rate))
+	floor, ok := p.margin.Prices(new(big.Rat).Mul(net, p.rateFor(plan)))
 	if !ok || floor.Retail == nil {
 		return offer, true
 	}

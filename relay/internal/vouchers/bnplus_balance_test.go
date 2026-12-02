@@ -2,6 +2,7 @@ package vouchers
 
 import (
 	"context"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -94,5 +95,33 @@ func TestBNPlusRefreshesOnlyTheCompaniesOfTheCardsAsked(t *testing.T) {
 	}
 	if len(offers) != 1 || offers[0].Ref != "11094" || offers[0].InStock || offers[0].Group != "PUBG Global" || offers[0].SyncedAt.IsZero() {
 		t.Fatalf("offers = %+v", offers)
+	}
+}
+
+func TestBNPlusBelievesARefusalForWantOfBalance(t *testing.T) {
+	walletsUp := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/wallets") && walletsUp:
+			_, _ = w.Write([]byte(`{"success": true, "wallets": [{"id": 1, "currency": "LYD", "decimals": 3, "balance": 4.490}]}`))
+		default:
+			http.Error(w, "down", http.StatusBadGateway)
+		}
+	}))
+	defer server.Close()
+	supplier := &BNPlusSupplier{Client: bnplus.New(bnplus.Config{BaseURL: server.URL, Email: "e", Password: "p", Token: "t"})}
+	supplier.balance = big.NewRat(67, 1)
+
+	// The wallet cannot be read: nothing is left, as far as anyone can tell.
+	supplier.NoteCreditRefused(context.Background())
+	if balance, _, _, known := supplier.LastBalance(); !known || balance.Sign() != 0 {
+		t.Fatalf("after a refusal with no read: %v %t", balance, known)
+	}
+	// It can: the real balance.
+	walletsUp = true
+	supplier.NoteCreditRefused(context.Background())
+	if balance, _, _, _ := supplier.LastBalance(); balance.FloatString(2) != "4.49" {
+		t.Fatalf("after a refusal and a read: %s", balance.FloatString(2))
 	}
 }

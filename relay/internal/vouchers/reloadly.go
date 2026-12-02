@@ -289,6 +289,18 @@ func (s *ReloadlySupplier) readBalance(ctx context.Context) {
 	s.mu.Unlock()
 }
 
+// NoteCreditRefused: Reloadly refused a purchase for want of balance. See
+// CreditRefusalNoter.
+func (s *ReloadlySupplier) NoteCreditRefused(ctx context.Context) {
+	s.mu.Lock()
+	s.balance, s.balanceAt = new(big.Rat), s.now()
+	if s.balanceCurrency == "" {
+		s.balanceCurrency = reloadlyCurrency
+	}
+	s.mu.Unlock()
+	s.readBalance(ctx)
+}
+
 // LastBalance is the company's balance at Reloadly as the offer sync last read
 // it: the account is held in dollars.
 func (s *ReloadlySupplier) LastBalance() (*big.Rat, string, time.Time, bool) {

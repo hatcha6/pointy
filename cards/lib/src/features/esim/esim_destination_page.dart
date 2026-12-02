@@ -97,7 +97,32 @@ class _EsimDestinationPageState extends State<EsimDestinationPage> {
     }
   }
 
-  Future<void> _load() async {
+  /// One read at a time: a retry tapped, or a change heard, while one is on
+  /// its way is read once more after it (never two at once, never a change
+  /// answered by a read that started before it).
+  Future<void>? _reading;
+  bool _readAgain = false;
+
+  Future<void> _load() {
+    if (_reading case final reading?) {
+      _readAgain = true;
+      return reading;
+    }
+    return _reading = () async {
+      do {
+        _readAgain = false;
+        await _loadNow();
+      } while (_readAgain && mounted);
+    }().whenComplete(() => _reading = null);
+  }
+
+  /// «حاول مجدداً»: the page shows it is reading again, not the error it had.
+  void _retry() {
+    setState(() => _error = null);
+    _load();
+  }
+
+  Future<void> _loadNow() async {
     final esim = CardsScope.of(context).esim;
     if (_destination == null) {
       // The saved copy first: the plans show at once, and offline.
@@ -177,7 +202,7 @@ class _EsimDestinationPageState extends State<EsimDestinationPage> {
                       title: l10n.esimLoadFailed,
                       body: relayErrorText(l10n, _error!),
                       actionLabel: l10n.esimTryAgain,
-                      onAction: _load,
+                      onAction: _retry,
                     )
                   : ListView(
                       padding: padding,
@@ -409,6 +434,16 @@ class _PlanCard extends StatelessWidget {
                       ),
                     ),
                   ],
+                  if (!plan.available) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      l10n.itemUnavailableAction,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.error,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -459,13 +494,14 @@ class _PlanCard extends StatelessWidget {
         vertical: CardsSpace.sm + 1,
       ),
       decoration: BoxDecoration(
-        color: scheme.primary,
+        // A plan not on sale now keeps its price, quietly.
+        color: plan.available ? scheme.primary : scheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(CardsRadii.pill),
       ),
       child: Text(
         formatMoney(l10n, plan.price),
         style: theme.textTheme.labelLarge?.copyWith(
-          color: scheme.onPrimary,
+          color: plan.available ? scheme.onPrimary : scheme.onSurfaceVariant,
           fontWeight: FontWeight.w700,
         ),
       ),

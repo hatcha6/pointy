@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../core/result.dart';
 import '../../data/models/order.dart';
@@ -8,7 +8,8 @@ import '../../data/repositories/orders_repository.dart';
 import '../../data/vault/code_vault.dart';
 
 /// Follows one order until it settles: every 2 s for the first minute (a
-/// card usually arrives in seconds), then every 6 s. Codes that arrive go
+/// card usually arrives in seconds), then every 6 s, then every 15 s after
+/// five minutes, and not at all while the app is out of sight. Codes that arrive go
 /// into the vault at once.
 class OrderWatcher extends ChangeNotifier {
   OrderWatcher({
@@ -39,6 +40,7 @@ class OrderWatcher extends ChangeNotifier {
 
   void start() {
     _startedAt ??= DateTime.now();
+    _lifecycle ??= AppLifecycleListener(onStateChange: _onLifecycle);
     _schedule();
   }
 
@@ -51,13 +53,41 @@ class OrderWatcher extends ChangeNotifier {
     if (_disposed || settled) {
       return;
     }
+    if (_asleep) {
+      // Asked again as the app comes back (see [_onLifecycle]).
+      return;
+    }
     final elapsed = DateTime.now().difference(_startedAt ?? DateTime.now());
     _timer = Timer(
       elapsed < const Duration(minutes: 1)
           ? const Duration(seconds: 2)
-          : const Duration(seconds: 6),
+          : elapsed < const Duration(minutes: 5)
+          ? const Duration(seconds: 6)
+          // A payment left unfinished on its page, or a supplier taking its
+          // minutes: still followed, without a request every few seconds.
+          : const Duration(seconds: 15),
       poll,
     );
+  }
+
+  /// The app is out of sight: nothing is asked until it is back, and then at
+  /// once. A push, or the relay's own webhook, moves the order meanwhile.
+  bool _asleep = false;
+  AppLifecycleListener? _lifecycle;
+
+  void _onLifecycle(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.hidden || AppLifecycleState.paused:
+        _asleep = true;
+        _timer?.cancel();
+        _timer = null;
+      case AppLifecycleState.resumed when _asleep:
+        _asleep = false;
+        if (!_disposed && !settled) {
+          unawaited(poll());
+        }
+      default:
+    }
   }
 
   /// Reads the order now (also on the app coming back to the front).
@@ -75,12 +105,18 @@ class OrderWatcher extends ChangeNotifier {
       return;
     }
     if (result case Ok(:final value)) {
+      // The same answer again (most polls of a card on its way) rebuilds
+      // nothing: the whole order page, its game included, listens here.
+      final changed =
+          value.signature == 0 || value.signature != _order.signature;
       _order = value;
       await _remember(value);
       if (_disposed) {
         return;
       }
-      notifyListeners();
+      if (changed) {
+        notifyListeners();
+      }
     }
     _schedule();
   }
@@ -101,6 +137,7 @@ class OrderWatcher extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    _lifecycle?.dispose();
     super.dispose();
   }
 }

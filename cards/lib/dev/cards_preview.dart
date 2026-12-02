@@ -23,10 +23,16 @@
 //
 // Every screen runs its real code against the fixture relay
 // (cards_fixtures.dart). The board lays the main ones out in phone frames.
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' show FramePhase;
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
+import 'package:http/http.dart' as http;
 
 import '../src/features/runner/runner_audio.dart';
 import 'runner_lab.dart';
@@ -37,8 +43,13 @@ import '../src/data/models/catalog.dart';
 import '../src/data/models/customer.dart';
 import '../src/data/models/order.dart';
 import '../src/design/cards_theme.dart';
+import '../src/design/cards_tokens.dart';
 import '../src/features/card_payment/payment_page_view.dart';
 import '../src/features/brand/brand_page.dart';
+import '../src/features/esim/esim_banner_art.dart';
+import '../src/shared/card_art.dart';
+import '../src/shared/esim_card_art.dart';
+import '../src/shared/tilt_card.dart';
 import '../src/features/home/brand_tile.dart';
 import 'bundle_concept.dart';
 import '../src/features/links/cards_link.dart';
@@ -74,9 +85,42 @@ import '../src/features/esim/esim_destination_page.dart';
 import '../src/features/esim/esim_page.dart';
 import '../src/features/esim/esim_plan_sheet.dart';
 import '../src/features/esim/esim_store_page.dart';
+import 'perf_binding.dart';
 import 'preview_scenarios.dart';
+import 'raster_lab.dart';
 import 'scenario_chip.dart';
 import 'splash_lab.dart';
+
+/// Where `&perf` lines go, once it is on.
+void Function(String line)? _perfEmit;
+
+/// With `&perf`, the shelf's scroll position (`S pixels vsync`) at each
+/// frame it moves, to tell what came into view at a slow frame.
+class _ScrollLog extends StatelessWidget {
+  const _ScrollLog({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final emit = _perfEmit;
+    if (emit == null) {
+      return child;
+    }
+    return NotificationListener<ScrollUpdateNotification>(
+      onNotification: (n) {
+        if (n.metrics.axis == Axis.vertical) {
+          emit(
+            'S ${n.metrics.pixels.round()} '
+            '${SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds}',
+          );
+        }
+        return false;
+      },
+      child: child,
+    );
+  }
+}
 
 Future<void> main() async {
   // Plain addresses like the real web build. The path opens like a tapped
@@ -96,13 +140,36 @@ Future<void> main() async {
   // `&perf=1`: each frame's build and raster time on the console, for the
   // web performance runs (one line a frame, `FT build raster span` in µs).
   if (query['perf'] != null) {
-    WidgetsFlutterBinding.ensureInitialized();
+    // `&perf=post`: the lines go to the serving origin's `/perf` instead, a
+    // second's worth at a time, for a phone's Safari whose console nobody
+    // can read: with each frame's vsync time, its phases (`PH`, see
+    // [PerfBinding]) and every touch going down or up (`P`), on one clock.
+    final post = query['perf'] == 'post';
+    final pending = <String>[];
+    // ignore: avoid_print
+    void emit(String line) => post ? pending.add(line) : print(line);
+    _perfEmit = emit;
+    if (post) {
+      PerfBinding.ensureInitialized(emit);
+      Timer.periodic(const Duration(seconds: 1), (_) {
+        if (pending.isEmpty) return;
+        http.post(Uri.base.resolve('/perf'), body: pending.join('\n')).ignore();
+        pending.clear();
+      });
+      GestureBinding.instance.pointerRouter.addGlobalRoute((event) {
+        if (event is! PointerDownEvent && event is! PointerUpEvent) return;
+        final kind = event is PointerDownEvent ? 'down' : 'up';
+        emit('P $kind ${event.timeStamp.inMicroseconds}');
+      });
+    } else {
+      WidgetsFlutterBinding.ensureInitialized();
+    }
     SchedulerBinding.instance.addTimingsCallback((timings) {
       for (final t in timings) {
-        // ignore: avoid_print
-        print(
+        emit(
           'FT ${t.buildDuration.inMicroseconds} '
-          '${t.rasterDuration.inMicroseconds} ${t.totalSpan.inMicroseconds}',
+          '${t.rasterDuration.inMicroseconds} ${t.totalSpan.inMicroseconds}'
+          '${post ? ' ${t.timestampInMicroseconds(FramePhase.vsyncStart)}' : ''}',
         );
       }
     });
@@ -229,7 +296,7 @@ Future<void> main() async {
             ? null
             : (context, child) => Stack(
                 children: [
-                  child!,
+                  _ScrollLog(child: child!),
                   Positioned(
                     top: MediaQuery.paddingOf(context).top + 6,
                     left: 12,
@@ -283,6 +350,364 @@ AccountFormModel _typedAccount(CardsDependencies dependencies) {
     ..controllerOf('player_id').text = '5123456789';
 }
 
+/// The drawings the lab times, each alone and before the one known to be
+/// costly, so a slow one is that one's own cost.
+List<(String, Widget)> _rasterLabItems() {
+  Widget box(Widget child, {double w = 300, double h = 200}) => Center(
+    child: SizedBox(width: w, height: h, child: child),
+  );
+  // Ways to draw the eSIM banner's round-ended strokes, one kind each.
+  Widget prim(void Function(Canvas canvas, Size size) paint) =>
+      box(CustomPaint(painter: _LabPaint(paint)), w: 200, h: 150);
+  final c = const Offset(100, 80);
+  final amber = Paint()..color = const Color(0xFFF0A93C);
+  Paint stroke(StrokeCap cap, [double w = 1.8]) => Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = w
+    ..strokeCap = cap
+    ..color = const Color(0xFFF0A93C);
+  // A dash's own shape: what a round-capped stroke covers, filled.
+  Path capsule(Offset a, Offset b, double w) {
+    final d = b - a;
+    final rrect = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: Offset.zero, width: d.distance + w, height: w),
+      Radius.circular(w / 2),
+    );
+    final m = Matrix4.identity()
+      ..translateByDouble((a.dx + b.dx) / 2, (a.dy + b.dy) / 2, 0, 1)
+      ..rotateZ(d.direction);
+    return (Path()..addRRect(rrect)).transform(m.storage);
+  }
+
+  // An arc's own band with its round ends, filled.
+  Path band(Rect oval, double start, double sweep, double w) {
+    final outer = oval.inflate(w / 2), inner = oval.deflate(w / 2);
+    Offset on(Rect r, double t) => Offset(
+      r.center.dx + r.width / 2 * math.cos(t),
+      r.center.dy + r.height / 2 * math.sin(t),
+    );
+    return Path()
+      ..arcTo(outer, start, sweep, true)
+      ..arcToPoint(on(inner, start + sweep), radius: Radius.circular(w / 2))
+      ..arcTo(inner, start + sweep, -sweep, false)
+      ..arcToPoint(on(outer, start), radius: Radius.circular(w / 2))
+      ..close();
+  }
+
+  final arcBox = Rect.fromCircle(center: c, radius: 30);
+  return [
+    ('q-ground', prim((canvas, _) {})),
+    (
+      'q-capsule-fill',
+      prim(
+        (canvas, _) =>
+            canvas.drawPath(capsule(c, c + const Offset(30, -20), 1.8), amber),
+      ),
+    ),
+    (
+      'q-band-fill',
+      prim((canvas, _) => canvas.drawPath(band(arcBox, -2.4, 1.7, 6), amber)),
+    ),
+    (
+      'q-butt-line',
+      prim(
+        (canvas, _) => canvas.drawLine(
+          c,
+          c + const Offset(30, -20),
+          stroke(StrokeCap.butt),
+        ),
+      ),
+    ),
+    (
+      'q-square-line',
+      prim(
+        (canvas, _) => canvas.drawLine(
+          c,
+          c + const Offset(-30, 20),
+          stroke(StrokeCap.square),
+        ),
+      ),
+    ),
+    (
+      'q-butt-arc',
+      prim(
+        (canvas, _) =>
+            canvas.drawArc(arcBox, -2.4, 1.7, false, stroke(StrokeCap.butt, 6)),
+      ),
+    ),
+    (
+      'q-round-arc',
+      prim(
+        (canvas, _) =>
+            canvas.drawArc(arcBox, 0.6, 1.7, false, stroke(StrokeCap.round, 6)),
+      ),
+    ),
+    (
+      'q-round-dash-path',
+      prim((canvas, _) {
+        final seam = Path()
+          ..addRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromCenter(center: c, width: 120, height: 80),
+              const Radius.circular(12),
+            ),
+          );
+        for (final metric in seam.computeMetrics()) {
+          for (var d = 0.0; d < metric.length; d += 46) {
+            canvas.drawPath(
+              metric.extractPath(d, d + 22),
+              stroke(StrokeCap.round, 9),
+            );
+          }
+        }
+      }),
+    ),
+    (
+      'q-round-line',
+      prim(
+        (canvas, _) => canvas.drawLine(
+          c,
+          c + const Offset(30, 20),
+          stroke(StrokeCap.round),
+        ),
+      ),
+    ),
+  ];
+}
+
+/// The previous lab's items, kept for a later run.
+// ignore: unused_element
+List<(String, Widget)> _rasterLabItemsPainter() {
+  Widget box(Widget child, {double w = 300, double h = 200}) => Center(
+    child: SizedBox(width: w, height: h, child: child),
+  );
+  const letters =
+      'ببب ب تتت ت ججج ج ححح ح سسس س ششش ش صصص ص ععع ع ففف ف ققق ق '
+      'ككك ك للل ل ممم م ننن ن ههه ه ييي ي با ا بد د بر ر بو و بة ة لا '
+      '0123456789 ٠١٢٣٤٥٦٧٨٩ د.ل';
+  Widget text(TextStyle? Function(TextTheme) of) => Builder(
+    builder: (context) =>
+        Center(child: Text(letters, style: of(Theme.of(context).textTheme))),
+  );
+  Widget prim(void Function(Canvas canvas, Size size) paint) =>
+      box(CustomPaint(painter: _LabPaint(paint)), w: 200, h: 150);
+  final c = const Offset(100, 80);
+  final thin = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1
+    ..color = const Color(0x38FFFFFF);
+  return [
+    // The green ground alone: what every item below draws first.
+    ('p-ground', prim((canvas, _) {})),
+    (
+      'p-radial',
+      prim(
+        (canvas, _) => canvas.drawCircle(
+          c,
+          70,
+          Paint()
+            ..shader = const RadialGradient(
+              colors: [Color(0x29F0A93C), Color(0x00F0A93C)],
+            ).createShader(Rect.fromCircle(center: c, radius: 70)),
+        ),
+      ),
+    ),
+    (
+      'p-fill-circle',
+      prim(
+        (canvas, _) =>
+            canvas.drawCircle(c, 48, Paint()..color = const Color(0x12FFFFFF)),
+      ),
+    ),
+    ('p-stroke-circle', prim((canvas, _) => canvas.drawCircle(c, 48, thin))),
+    (
+      'p-stroke-oval',
+      prim(
+        (canvas, _) => canvas.drawOval(
+          Rect.fromCenter(center: c, width: 33, height: 96),
+          thin,
+        ),
+      ),
+    ),
+    (
+      'p-clip-oval',
+      prim((canvas, _) {
+        canvas.save();
+        canvas.clipPath(
+          Path()..addOval(Rect.fromCircle(center: c, radius: 48)),
+        );
+        canvas.drawLine(c - const Offset(48, 0), c + const Offset(48, 0), thin);
+        canvas.restore();
+      }),
+    ),
+    (
+      'p-round-line',
+      prim(
+        (canvas, _) => canvas.drawLine(
+          c,
+          c + const Offset(30, -20),
+          Paint()
+            ..color = const Color(0xFFF0A93C)
+            ..strokeWidth = 1.8
+            ..strokeCap = StrokeCap.round,
+        ),
+      ),
+    ),
+    (
+      'p-rotated-glyph',
+      prim((canvas, _) {
+        final plane = TextPainter(
+          textDirection: TextDirection.ltr,
+          text: TextSpan(
+            text: String.fromCharCode(Icons.flight_rounded.codePoint),
+            style: TextStyle(
+              fontFamily: Icons.flight_rounded.fontFamily,
+              fontSize: 12,
+              color: const Color(0xFFFFFFFF),
+            ),
+          ),
+        )..layout();
+        canvas.save();
+        canvas.translate(c.dx, c.dy);
+        canvas.rotate(0.7);
+        plane.paint(canvas, Offset.zero);
+        canvas.restore();
+        plane.dispose();
+      }),
+    ),
+    (
+      'p-card-path',
+      prim((canvas, _) {
+        canvas.save();
+        canvas.translate(c.dx, c.dy);
+        canvas.rotate(-0.16);
+        const corner = Radius.circular(4);
+        canvas.drawPath(
+          Path()
+            ..moveTo(-15, -20)
+            ..lineTo(8, -20)
+            ..lineTo(16, -12)
+            ..lineTo(16, 16)
+            ..arcToPoint(const Offset(12, 20), radius: corner)
+            ..lineTo(-12, 20)
+            ..arcToPoint(const Offset(-16, 16), radius: corner)
+            ..lineTo(-16, -16)
+            ..arcToPoint(const Offset(-12, -20), radius: corner)
+            ..close(),
+          Paint()..color = const Color(0xFFE6F5F1),
+        );
+        canvas.restore();
+      }),
+    ),
+    (
+      'p-rotated-rrect',
+      prim((canvas, _) {
+        canvas.save();
+        canvas.translate(c.dx, c.dy);
+        canvas.rotate(-0.16);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            const Rect.fromLTWH(-9, -4, 18, 16),
+            const Radius.circular(2),
+          ),
+          Paint()..color = const Color(0xFFF0A93C),
+        );
+        canvas.restore();
+      }),
+    ),
+    (
+      'p-round-arc',
+      prim(
+        (canvas, _) => canvas.drawArc(
+          Rect.fromCircle(center: c, radius: 8),
+          -2.45,
+          1.76,
+          false,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5
+            ..strokeCap = StrokeCap.round
+            ..color = const Color(0xFF0F766E),
+        ),
+      ),
+    ),
+    ('plane-icon', box(const Icon(Icons.flight_rounded, size: 30))),
+    (
+      'banner-painter',
+      box(
+        const CustomPaint(painter: EsimBannerArtPainter(flight: 1, rtl: true)),
+        w: 200,
+        h: 150,
+      ),
+    ),
+    for (final c in ['TR', 'EG', 'TN', 'MY'])
+      ('flag-$c', box(EsimFlag(country: c, width: 44), w: 44, h: 44)),
+    (
+      'banner-art',
+      box(
+        const EsimBannerArt(countries: ['TR', 'EG', 'TN', 'MY', 'AE']),
+        w: 220,
+        h: 150,
+      ),
+    ),
+    (
+      'window',
+      box(CustomPaint(painter: _LabWindow(), child: const SizedBox.expand())),
+    ),
+    ('text-headlineMedium', text((t) => t.headlineMedium)),
+    ('text-titleLarge', text((t) => t.titleLarge)),
+    ('text-labelLarge', text((t) => t.labelLarge)),
+    ('text-labelSmall', text((t) => t.labelSmall)),
+    ('card-art', box(CardArt(brand: _libyana), w: 340, h: 213)),
+    (
+      'tilt-card-art',
+      box(
+        TiltCard(
+          radius: CardsRadii.card,
+          child: CardArt(brand: _itunes),
+        ),
+        w: 340,
+        h: 213,
+      ),
+    ),
+    ('brand-page', BrandPage(brand: _fixtureBrand('pubg'))),
+  ];
+}
+
+class _LabPaint extends CustomPainter {
+  _LabPaint(this.draw);
+
+  final void Function(Canvas canvas, Size size) draw;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // On the banner's dark green, as on the shelf.
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = const Color(0xFF0B4F49),
+    );
+    draw(canvas, size);
+  }
+
+  @override
+  bool shouldRepaint(_LabPaint oldDelegate) => false;
+}
+
+class _LabWindow extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawDRRect(
+    RRect.fromRectAndRadius(Offset.zero & size, Radius.zero),
+    RRect.fromRectAndRadius(
+      (Offset.zero & size).deflate(30),
+      const Radius.circular(CardsRadii.tile),
+    ),
+    Paint()..color = const Color(0xFFF7F5F0),
+  );
+
+  @override
+  bool shouldRepaint(_LabWindow oldDelegate) => false;
+}
+
 /// One screen or sheet by name; sheets open over a blank page on load.
 class PreviewSurface extends StatelessWidget {
   const PreviewSurface({super.key, required this.screen});
@@ -294,6 +719,8 @@ class PreviewSurface extends StatelessWidget {
     final dependencies = CardsScope.of(context);
     return switch (screen) {
       'home' || 'signed-out' => const CardsShell(),
+      // One drawing at a time, first time and again (see [RasterLab]).
+      'raster-lab' => RasterLab(emit: _perfEmit, items: _rasterLabItems()),
       'esim' => const EsimStorePage(),
       // Every pairing of badges a shelf tile can wear, at a phone's and a
       // desktop's tile width.

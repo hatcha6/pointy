@@ -49221,6 +49221,18 @@ abstract class AppLocalizations {
   /// **'تعديل رقم الفاتورة'**
   String get purchaseResultEditInvoiceAction;
 
+  /// No description provided for @purchaseResultDuplicateLinesTitle.
+  ///
+  /// In ar, this message translates to:
+  /// **'صنف مكرر في المسودة'**
+  String get purchaseResultDuplicateLinesTitle;
+
+  /// No description provided for @purchaseResultDuplicateLinesMessage.
+  ///
+  /// In ar, this message translates to:
+  /// **'«{products}» في أكثر من سطر. احذف السطر الزائد وأضف كميته إلى السطر الآخر، ثم أرسل الأمر.'**
+  String purchaseResultDuplicateLinesMessage(String products);
+
   /// No description provided for @purchaseResultBackToDraft.
   ///
   /// In ar, this message translates to:

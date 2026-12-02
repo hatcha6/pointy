@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'order_report.dart';
 import '../../core/code_text.dart';
 import '../../core/money.dart';
@@ -39,9 +41,11 @@ class CardOrder {
     this.bundleItems = const [],
     this.bundleRefunded = const [],
     this.refunded = Money.zero,
+    this.signature = 0,
   });
 
   factory CardOrder.fromJson(Map<String, dynamic> json) => CardOrder(
+    signature: jsonEncode(json).hashCode,
     id: readString(json, 'id'),
     status: OrderStatus.parse(readString(json, 'status')),
     itemKey: readString(json, 'item'),
@@ -145,6 +149,10 @@ class CardOrder {
   final String payerHint;
 
   /// "otp" (type the wallet's code) or "hosted_page" (pay on Dafa's page).
+  /// The relay's answer this order was read from, as a hash: two reads with
+  /// the same one say exactly the same thing (0 for an order built by hand).
+  final int signature;
+
   final String nextAction;
   final String checkoutUrl;
   final String errorCode;

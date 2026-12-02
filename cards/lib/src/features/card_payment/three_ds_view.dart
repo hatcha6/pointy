@@ -6,6 +6,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../../l10n/generated/app_localizations.dart';
 import '../../design/cards_tokens.dart';
+import 'page_load_watchdog.dart';
 
 /// The card's bank asking the payer to confirm (3-D Secure): its page, with
 /// the code it texted them, shown inside the app. Only the bank may ask for
@@ -43,6 +44,11 @@ class _ThreeDSViewState extends State<ThreeDSView> {
   bool _failed = false;
   bool _answered = false;
 
+  /// [_failed] because the page stalled, not because it said it failed: if
+  /// it loads after all, it is shown.
+  bool _stalled = false;
+  late final _watchdog = PageLoadWatchdog(onStalled: _onStalled);
+
   /// How tall the bank's page is, once it has said; until then the view
   /// takes all the room it is given.
   double? _pageHeight;
@@ -70,12 +76,20 @@ class _ThreeDSViewState extends State<ThreeDSView> {
               _answer(url);
             }
           },
-          onPageStarted: (_) => _setLoading(true),
+          onPageStarted: (_) {
+            _watchdog.started();
+            _setLoading(true);
+          },
           onPageFinished: (_) {
+            _watchdog.finished();
             _setLoading(false);
+            if (_stalled && mounted) {
+              setState(() => _failed = _stalled = false);
+            }
             _controller?.runJavaScript(_fitPage).ignore();
           },
           onWebResourceError: (error) {
+            _watchdog.finished();
             _setLoading(false);
             if (error.isForMainFrame ?? true) {
               setState(() => _failed = true);
@@ -84,6 +98,23 @@ class _ThreeDSViewState extends State<ThreeDSView> {
         ),
       )
       ..loadRequest(widget.url);
+    _watchdog.started();
+  }
+
+  @override
+  void dispose() {
+    _watchdog.dispose();
+    super.dispose();
+  }
+
+  void _onStalled() {
+    if (!mounted || _answered || _failed) {
+      return;
+    }
+    setState(() {
+      _loading = false;
+      _failed = _stalled = true;
+    });
   }
 
   void _setLoading(bool loading) {
@@ -113,10 +144,11 @@ class _ThreeDSViewState extends State<ThreeDSView> {
 
   void _retry() {
     setState(() {
-      _failed = false;
+      _failed = _stalled = false;
       _loading = true;
     });
     _controller?.loadRequest(widget.url);
+    _watchdog.started();
   }
 
   /// true when [raw] is the return address carrying the bank's answer.

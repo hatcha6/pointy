@@ -241,6 +241,12 @@ func (s HTTPServer) handleCustomerOrderCreate(w http.ResponseWriter, r *http.Req
 		// customer must have chosen one.
 		method, ok = s.Wallet.enabledMethod(request.Method)
 		if !ok || request.Method == "" {
+			if request.Method != "" && s.Wallet.Pauses.paused(request.Method, time.Now()) {
+				// Offered when the sheet opened, switched off at Dafa since.
+				writeCustomerError(w, http.StatusUnprocessableEntity, walletCodeMethodUnavailable,
+					walletFailureMessage(walletCodeMethodUnavailable), nil)
+				return
+			}
 			writeCustomerError(w, http.StatusUnprocessableEntity, walletCodeUnsupportedMethod, "choose a payment method", nil)
 			return
 		}
@@ -376,11 +382,17 @@ func (s HTTPServer) startCustomerPayment(
 }
 
 // locateCustomerCard finds an item in the priced catalog and ranks its
-// suppliers. failure is "unknown_item" or "" .
-func (s HTTPServer) locateCustomerCard(ctx context.Context, cards control.VoucherStore, itemKey string, review bool) (vouchers.Located, supplierRanking, string) {
+// suppliers for an order of quantity cards. failure is "unknown_item",
+// "item_unavailable" or "".
+func (s HTTPServer) locateCustomerCard(ctx context.Context, cards control.VoucherStore, itemKey string, quantity int, review bool) (vouchers.Located, supplierRanking, string) {
 	loaded, err := s.currentVoucherCatalog(ctx, cards)
 	if err != nil || loaded.empty {
 		return vouchers.Located{}, supplierRanking{}, "unknown_item"
+	}
+	if !review {
+		// The customer pays before the card is bought: its stock is asked of
+		// the supplier now, not taken from the last sync (refreshItemOffers).
+		s.refreshItemOffers(ctx, cards, loaded.document, itemKey)
 	}
 	offers, err := s.loadVoucherOffers(ctx, cards)
 	if err != nil {
@@ -399,7 +411,7 @@ func (s HTTPServer) locateCustomerCard(ctx context.Context, cards control.Vouche
 	if review {
 		suppliers = suppliers.reviewSuppliers()
 	}
-	return located, suppliers.rankSuppliers(located, offers, settings), ""
+	return located, suppliers.rankSuppliersFor(located, offers, settings, quantity), ""
 }
 
 func (s HTTPServer) findCustomerOrderByKey(ctx context.Context, orders control.CustomerOrderStore, customerID, key string) (control.CustomerOrder, bool) {
@@ -529,7 +541,7 @@ func (s HTTPServer) claimCustomerPurchase(
 	if item, isESIM := parseESIMItem(order.ItemKey); isESIM {
 		return s.claimCustomerESIM(ctx, orders, cards, order, item, key)
 	}
-	located, ranking, failure := s.locateCustomerCard(ctx, cards, order.ItemKey, order.Review)
+	located, ranking, failure := s.locateCustomerCard(ctx, cards, order.ItemKey, order.Quantity, order.Review)
 	if failure != "" {
 		refund("item_unavailable", "the card left the catalog before it could be bought")
 		return control.VoucherPurchase{}, nil, false
@@ -848,6 +860,21 @@ func (s HTTPServer) handleCustomerOrderConfirm(w http.ResponseWriter, r *http.Re
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())
+	// The code takes the customer's money: the card is checked again first,
+	// since the supplier's balance may have run out since the order was placed
+	// (2026-12-01). Closing it here moves no money.
+	if reason := s.customerOrderUnbuyable(ctx, cards, order); reason != "" {
+		closed, _, err := orders.CloseCustomerOrder(ctx, order.ID, control.CustomerOrderFailed, "item_unavailable", reason)
+		if err != nil {
+			s.customerInternalError(w, "closing a customer order failed", err)
+			return
+		}
+		s.logger().Warn("customer order closed before its wallet code was sent: the card cannot be bought now",
+			"order_id", order.ID, "item", order.ItemKey, "reason", reason)
+		writeCustomerError(w, http.StatusConflict, "item_unavailable", "this card cannot be bought right now",
+			map[string]any{"order": customerOrderPayload(closed, nil, false)})
+		return
+	}
 	counted, recorded, err := orders.RecordCustomerOrderOTPAttempt(ctx, order.ID, maxWalletOTPAttempts)
 	if err != nil {
 		s.customerInternalError(w, "counting a customer payment code failed", err)
@@ -896,6 +923,12 @@ func (s HTTPServer) handleCustomerOrderConfirm(w http.ResponseWriter, r *http.Re
 			writeCustomerError(w, http.StatusBadGateway, walletCodeGatewayUnauthorized, walletFailureMessage(walletCodeGatewayUnauthorized), extra)
 		case apiErr.Code == "" && apiErr.Status == http.StatusUnprocessableEntity:
 			writeCustomerError(w, http.StatusUnprocessableEntity, walletCodeInvalidOTP, walletFailureMessage(walletCodeInvalidOTP), extra)
+		case strings.HasPrefix(strings.ToUpper(apiErr.Code), "OTP_ATTEMPTS"):
+			// Dafa counted the wrong codes itself and will take no more for
+			// this payment ("OTP_ATTEMPTS_UNEXPECTED maximum verification
+			// attempts reached"): the order ends as too many wrong codes, not
+			// as the gateway's fault.
+			s.closeCustomerOrderAnswer(w, ctx, orders, order, walletCodeOTPAttemptsExceeded, apiErrorDetail(apiErr))
 		case apiErr.Retryable && apiErr.Fault == "payer":
 			if attemptsLeft == 0 {
 				s.closeCustomerOrderAnswer(w, ctx, orders, order, walletCodeOTPAttemptsExceeded, apiErrorDetail(apiErr))
@@ -925,6 +958,61 @@ func (s HTTPServer) handleCustomerOrderConfirm(w http.ResponseWriter, r *http.Re
 	}
 	writeCustomerError(w, http.StatusBadGateway, walletCodeConfirmUnknown, walletFailureMessage(walletCodeConfirmUnknown),
 		map[string]any{"order": customerOrderPayload(order, nil, false), "attempts_left": attemptsLeft, "retryable": true})
+}
+
+// customerOrderUnbuyable says why an order's cards cannot be bought now (""
+// when they can; an eSIM by its supplier's balance). The review
+// account buys for show and is not judged.
+func (s HTTPServer) customerOrderUnbuyable(ctx context.Context, cards control.VoucherStore, order control.CustomerOrder) string {
+	if order.Review {
+		return ""
+	}
+	if len(order.Bundle) > 0 {
+		return s.customerBundleUnbuyable(ctx, cards, order)
+	}
+	if item, isESIM := parseESIMItem(order.ItemKey); isESIM {
+		return s.esimOrderUnbuyable(ctx, item)
+	}
+	_, ranking, failure := s.locateCustomerCard(ctx, cards, order.ItemKey, order.Quantity, order.Review)
+	switch failure {
+	case "":
+	case "unknown_item":
+		return "the card left the catalog"
+	default:
+		// The relay's own reads failed: that says nothing about the card.
+		return ""
+	}
+	reason, _ := ranking.unavailable()
+	return reason
+}
+
+// customerBundleUnbuyable is customerOrderUnbuyable for a bundle: every card on
+// sale, and the balances paying for all of them together.
+func (s HTTPServer) customerBundleUnbuyable(ctx context.Context, cards control.VoucherStore, order control.CustomerOrder) string {
+	if loaded, err := s.currentVoucherCatalog(ctx, cards); err == nil && !loaded.empty {
+		keys := make([]string, 0, len(order.Bundle))
+		for _, card := range order.Bundle {
+			keys = append(keys, card.Item)
+		}
+		s.refreshItemOffers(ctx, cards, loaded.document, keys...)
+	}
+	shelf := s.loadBundleShelf(ctx, cards)
+	if !shelf.ok {
+		// The relay's own reads failed: that says nothing about the cards.
+		return ""
+	}
+	rankings := make([]supplierRanking, len(order.Bundle))
+	for i, card := range order.Bundle {
+		_, ranking, found := s.locateOnShelf(shelf, card.Item, order.Review)
+		if !found {
+			return "a card of the bundle left the catalog"
+		}
+		if reason, _ := ranking.unavailable(); reason != "" {
+			return reason
+		}
+		rankings[i] = ranking
+	}
+	return sharedFundsReason(rankings)
 }
 
 func (s HTTPServer) closeCustomerOrderAnswer(w http.ResponseWriter, ctx context.Context, orders control.CustomerOrderStore, order control.CustomerOrder, code, detail string) {

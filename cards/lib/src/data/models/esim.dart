@@ -192,6 +192,7 @@ class EsimPlan {
     required this.price,
     this.regularPrice,
     this.promo,
+    this.available = true,
   });
 
   factory EsimPlan.fromJson(Map<String, dynamic> json) => EsimPlan(
@@ -215,6 +216,7 @@ class EsimPlan {
         ? null
         : Money.parse(readString(json, 'regular_price')),
     promo: EsimPromo.read(json, 'promo'),
+    available: json['available'] != false,
   );
 
   /// The order item that buys it.
@@ -244,6 +246,10 @@ class EsimPlan {
   /// The price outside a running promotion; null without one.
   final Money? regularPrice;
   final EsimPromo? promo;
+
+  /// False while the company's balance at the supplier cannot pay for it: shown,
+  /// but not sold. Older relays never say, and every plan sells.
+  final bool available;
 
   /// The plan's own id, as a link names it: the order item without its kind.
   String get id => item.startsWith('esim:') ? item.substring(5) : item;

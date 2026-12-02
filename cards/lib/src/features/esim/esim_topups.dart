@@ -148,11 +148,16 @@ class _EsimTopUpsState extends State<EsimTopUps> {
                       ? Text(l10n.esimUnlimited)
                       : EsimLtr(plan.data, style: theme.textTheme.titleSmall),
                 ),
-                subtitle: Text(l10n.esimValidDays(plan.days)),
+                subtitle: Text(
+                  plan.available
+                      ? l10n.esimValidDays(plan.days)
+                      : '${l10n.esimValidDays(plan.days)} · ${l10n.itemUnavailableAction}',
+                ),
                 trailing: Text(
                   formatMoney(l10n, plan.price),
                   style: theme.textTheme.titleSmall,
                 ),
+                enabled: plan.available,
                 onTap: () => _buy(plan),
               ),
           ],

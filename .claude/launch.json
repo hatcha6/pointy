@@ -529,6 +529,14 @@
       "port": 8090
     },
     {
+      "name": "cards-temp-mail-preview",
+      "runtimeExecutable": "make",
+      "runtimeArgs": [
+        "cards-temp-mail-preview"
+      ],
+      "port": 8088
+    },
+    {
       "name": "cards-preview-live",
       "runtimeExecutable": "make",
       "runtimeArgs": [

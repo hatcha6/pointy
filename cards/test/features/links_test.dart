@@ -131,6 +131,12 @@ void main() {
     final page = tester.widget<BrandPage>(find.byType(BrandPage));
     expect(page.brand.key, 'pubg');
     expect(page.initialItem?.key, 'pubg-325');
+    // The web build's address keeps the card: dropping `?item=` reads to a
+    // search engine as a redirect, and the page goes unindexed.
+    expect(
+      ModalRoute.of(tester.element(find.byType(BrandPage)))?.settings.name,
+      '/brand/pubg?item=pubg-325',
+    );
     // Back is the shelf.
     await goBack(tester);
     expect(find.byType(BrandPage), findsNothing);

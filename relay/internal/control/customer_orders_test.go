@@ -70,7 +70,7 @@ func exerciseReviewOrderFlag(t *testing.T, customers CustomerStore, store Custom
 	if _, err := customers.IssueCustomerOTP(ctx, CustomerOTPRequest{Phone: phone, CodeHash: CustomerOTPCodeHash(phone, "246810"), TTL: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	customer, _, err := customers.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "246810"), 5)
+	customer, _, err := customers.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "246810"), "", 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func exerciseOrderAccount(t *testing.T, customers CustomerStore, store CustomerO
 	if _, err := customers.IssueCustomerOTP(ctx, CustomerOTPRequest{Phone: phone, CodeHash: CustomerOTPCodeHash(phone, "135790"), TTL: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	customer, _, err := customers.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "135790"), 5)
+	customer, _, err := customers.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "135790"), "", 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func exerciseCustomerOrderStore(t *testing.T, customers CustomerStore, store Cus
 	if _, err := customers.IssueCustomerOTP(ctx, CustomerOTPRequest{Phone: phone, CodeHash: CustomerOTPCodeHash(phone, "123456"), TTL: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	customer, _, err := customers.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "123456"), 5)
+	customer, _, err := customers.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "123456"), "", 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +337,7 @@ func TestCustomerOrderFeeIsOnlyOnWhatDafaCollects(t *testing.T) {
 	ctx := context.Background()
 	phone := "218911234567"
 	store.IssueCustomerOTP(ctx, CustomerOTPRequest{Phone: phone, CodeHash: CustomerOTPCodeHash(phone, "123456"), TTL: time.Minute})
-	customer, _, _ := store.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "123456"), 5)
+	customer, _, _ := store.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "123456"), "", 5)
 	place := func(key string, useCredit bool) CustomerOrder {
 		order, _, err := store.BeginCustomerOrder(ctx, CustomerOrder{
 			CustomerID: customer.ID, IdempotencyKey: key, ItemKey: "x", Quantity: 1, UnitPrice: "10", FeePercent: "2",

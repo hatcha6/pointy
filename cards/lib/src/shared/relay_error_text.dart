@@ -25,7 +25,9 @@ String relayErrorText(AppLocalizations l10n, Object error) {
     'invalid_refresh' => l10n.errSignInRequired,
     'otp_rejected' => l10n.errOtpRejected(attempts),
     'otp_attempts_exceeded' => l10n.errTooManyAttempts,
-    'declined' || 'payer_rejected' => l10n.errDeclined,
+    'declined' => l10n.errDeclined,
+    'payer_rejected' => l10n.errPayerRejected,
+    'method_unavailable' => l10n.errMethodUnavailable,
     'offer_unavailable' => l10n.errOfferUnavailable,
     'price_changed' => l10n.errPriceChanged(
       formatMoney(l10n, Money.parse(error.body['unit_price'] as String?)),
@@ -40,8 +42,7 @@ String relayErrorText(AppLocalizations l10n, Object error) {
     'invalid_birth_year' => l10n.errInvalidPayer,
     'gateway_rejected' ||
     'gateway_error' ||
-    'gateway_busy' ||
-    'method_unavailable' => l10n.errPaymentFailed,
+    'gateway_busy' => l10n.errPaymentFailed,
     _ => error.isNetwork ? l10n.errorNetwork : l10n.errorGeneric,
   };
 }

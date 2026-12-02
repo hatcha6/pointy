@@ -40,6 +40,10 @@ type supplierEvaluation struct {
 	// Attention marks a reason an operator should know about: a price over its
 	// guard, a card no longer sold, a missing dollar rate.
 	Attention bool
+	// Funds is the company's balance at the supplier in dinars when its last
+	// read is believed (see believedFunds), else nil. An order of several cards
+	// from one supplier (a bundle) is paid from it once.
+	Funds *big.Rat
 	// Note is a caveat that does not stop a sale: the supplier's price and stock
 	// are unknown (never read, or read too long ago to be believed), so it is
 	// tried after every supplier whose price is known.
@@ -55,6 +59,10 @@ const voucherBalanceMaxAge = 2 * time.Hour
 // purchase would meet again is left alone, when another supplier can sell the
 // card.
 const supplierBreakerPause = 5 * time.Minute
+
+// creditRefusalReadTimeout bounds the balance read after a supplier refused a
+// purchase for want of balance; the purchase's answer waits on it.
+const creditRefusalReadTimeout = 10 * time.Second
 
 // SupplierBreaker remembers, in memory, which suppliers just failed in a way
 // that will repeat: the company's balance there is empty (supplier_credit), its
@@ -157,6 +165,16 @@ type supplierRanking struct {
 // the dollar rate and on the amount, so a Reloadly card with no read offer or
 // no rate is not sold. Test mode buys from the one built-in supplier.
 func (c VoucherConfig) rankSuppliers(located vouchers.Located, offers voucherOffers, settings vouchers.Settings) supplierRanking {
+	return c.rankSuppliersFor(located, offers, settings, 1)
+}
+
+// rankSuppliersFor is rankSuppliers for an order of quantity cards: a supplier
+// is a candidate only when the company's balance there pays for all of them,
+// since the supplier refuses the whole order otherwise (2026-12-01: orders of
+// several cards passed a one-card check and were refused after the customer
+// had paid).
+func (c VoucherConfig) rankSuppliersFor(located vouchers.Located, offers voucherOffers, settings vouchers.Settings, quantity int) supplierRanking {
+	quantity = max(quantity, 1)
 	ranking := supplierRanking{Listed: located.Listed()}
 	refs := located.Refs
 	if len(refs) == 0 {
@@ -174,7 +192,7 @@ func (c VoucherConfig) rankSuppliers(located vouchers.Located, offers voucherOff
 			ranking.Evaluations = append(ranking.Evaluations, evaluation)
 			continue
 		}
-		ranking.Evaluations = append(ranking.Evaluations, c.evaluateSupplier(index, ref, located.PriceFollowsCost, offers, settings))
+		ranking.Evaluations = append(ranking.Evaluations, c.evaluateSupplier(index, ref, located.PriceFollowsCost, offers, settings, quantity))
 	}
 	if stock == nil && offers.stock[located.Item.Key] > 0 {
 		evaluation := stockEvaluation(located.Item.Key, offers)
@@ -262,7 +280,7 @@ func (c VoucherConfig) skipPaused(ranking *supplierRanking, now time.Time) {
 }
 
 // evaluateSupplier judges one supplier of an item (outside test mode).
-func (c VoucherConfig) evaluateSupplier(index int, ref vouchers.Ref, priceFollowsCost bool, offers voucherOffers, settings vouchers.Settings) supplierEvaluation {
+func (c VoucherConfig) evaluateSupplier(index int, ref vouchers.Ref, priceFollowsCost bool, offers voucherOffers, settings vouchers.Settings, quantity int) supplierEvaluation {
 	evaluation := supplierEvaluation{Index: index, Ref: ref}
 	supplier, configured := c.Suppliers[ref.Supplier]
 	if !configured {
@@ -319,7 +337,10 @@ func (c VoucherConfig) evaluateSupplier(index int, ref vouchers.Ref, priceFollow
 				return evaluation
 			}
 		}
-		if reason := balanceReason(supplier, ref.Supplier, offer, evaluation.Cost, settings, offers.at()); reason != "" {
+		if funds, believed := believedFunds(supplier, offer, settings, offers.at()); believed {
+			evaluation.Funds = funds.lyd
+		}
+		if reason := balanceReason(supplier, ref.Supplier, offer, evaluation.Cost, quantity, settings, offers.at()); reason != "" {
 			evaluation.Reason, evaluation.Attention = reason, true
 			return evaluation
 		}
@@ -328,36 +349,103 @@ func (c VoucherConfig) evaluateSupplier(index int, ref vouchers.Ref, priceFollow
 	return evaluation
 }
 
+// supplierFunds is a balance read at a supplier: as read, and in dinars.
+type supplierFunds struct {
+	amount, lyd *big.Rat
+	currency    string
+	readAt      time.Time
+}
+
+// believedFunds is the company's last read balance at a supplier, when it is
+// believed: read within voucherBalanceMaxAge, in the offer's currency, and
+// convertible to dinars the same way the card's price is.
+func believedFunds(supplier vouchers.Supplier, offer control.VoucherOffer, settings vouchers.Settings, now time.Time) (supplierFunds, bool) {
+	reader, ok := supplier.(vouchers.BalanceReader)
+	if !ok {
+		return supplierFunds{}, false
+	}
+	balance, currency, readAt, known := reader.LastBalance()
+	if !known || now.Sub(readAt) >= voucherBalanceMaxAge || !strings.EqualFold(strings.TrimSpace(currency), strings.TrimSpace(offer.Currency)) {
+		return supplierFunds{}, false
+	}
+	lyd := balance
+	if strings.EqualFold(currency, "USD") {
+		if lyd, ok = settings.USDToLYDFrom(offer.Supplier, balance); !ok {
+			return supplierFunds{}, false
+		}
+	}
+	return supplierFunds{amount: balance, lyd: lyd, currency: currency, readAt: readAt}, true
+}
+
 // balanceReason says why the company's last read balance at a supplier cannot
-// pay for the card ("" when it can, or when nothing believable is known). A
-// balance that never arrived, or was read longer ago than voucherBalanceMaxAge,
-// is not believed; the cost is compared in dinars, the balance converted the same
-// way the card's price is.
+// pay for quantity of the card ("" when it can, or when nothing believable is
+// known); see believedFunds.
 func balanceReason(
 	supplier vouchers.Supplier,
 	key string,
 	offer control.VoucherOffer,
 	cost *big.Rat,
+	quantity int,
 	settings vouchers.Settings,
 	now time.Time,
 ) string {
-	reader, ok := supplier.(vouchers.BalanceReader)
-	if !ok || cost == nil {
+	if cost == nil {
 		return ""
 	}
-	balance, currency, readAt, known := reader.LastBalance()
-	if !known || now.Sub(readAt) >= voucherBalanceMaxAge || !strings.EqualFold(strings.TrimSpace(currency), strings.TrimSpace(offer.Currency)) {
+	funds, believed := believedFunds(supplier, offer, settings, now)
+	if !believed {
 		return ""
 	}
-	funds, ok := balance, true
-	if strings.EqualFold(currency, "USD") {
-		funds, ok = settings.USDToLYDFrom(offer.Supplier, balance)
-	}
-	if !ok || cost.Cmp(funds) <= 0 {
+	quantity = max(quantity, 1)
+	total := new(big.Rat).Mul(cost, big.NewRat(int64(quantity), 1))
+	if total.Cmp(funds.lyd) <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("the company's balance at %s is %s %s (read %s ago), below this card's price of %s %s",
-		key, balance.FloatString(2), strings.ToUpper(currency), now.Sub(readAt).Round(time.Minute), offerPrice(offer), offer.Currency)
+	age := now.Sub(funds.readAt).Round(time.Minute)
+	if quantity == 1 {
+		return fmt.Sprintf("the company's balance at %s is %s %s (read %s ago), below this card's price of %s %s",
+			key, funds.amount.FloatString(2), strings.ToUpper(funds.currency), age, offerPrice(offer), offer.Currency)
+	}
+	return fmt.Sprintf("the company's balance at %s is %s %s (read %s ago), below the price of %d of this card (%s %s each)",
+		key, funds.amount.FloatString(2), strings.ToUpper(funds.currency), age, quantity, offerPrice(offer), offer.Currency)
+}
+
+// sharedFundsReason says why the company's balances cannot pay for every card
+// of one order together ("" when they can), each card ranked on its own: two
+// cards from one supplier are paid from one balance, which a check of each
+// alone would count twice. Each card goes, in its own order, to the first
+// candidate whose balance still covers it after the cards before; a candidate
+// whose balance is not believed (or not known, or the company's own stock)
+// takes it as a single card's check would.
+func sharedFundsReason(rankings []supplierRanking) string {
+	spent := map[string]*big.Rat{}
+	for i, ranking := range rankings {
+		placed := false
+		for _, candidate := range ranking.Candidates {
+			if candidate.Funds == nil || candidate.Cost == nil {
+				placed = true
+				break
+			}
+			used := spent[candidate.Ref.Supplier]
+			if used == nil {
+				used = new(big.Rat)
+			}
+			after := new(big.Rat).Add(used, candidate.Cost)
+			if after.Cmp(candidate.Funds) <= 0 {
+				spent[candidate.Ref.Supplier], placed = after, true
+				break
+			}
+		}
+		if !placed {
+			suppliers := make([]string, 0, len(ranking.Candidates))
+			for _, candidate := range ranking.Candidates {
+				suppliers = append(suppliers, candidate.Ref.Supplier)
+			}
+			return fmt.Sprintf("the company's balance at %s cannot pay for card %d of the order with the cards before it",
+				strings.Join(suppliers, ", "), i+1)
+		}
+	}
+	return ""
 }
 
 // offerPrice is a supplier's price rounded to two decimals for a reason: a
@@ -647,6 +735,15 @@ func (s HTTPServer) noteSupplierHealth(purchaseID string, attempted supplierEval
 		return
 	}
 	failure := failureOf(err)
+	if failure.Code == vouchers.FailureCredit {
+		// The balance the relay believed was wrong: forget it before the next
+		// order is let through on it.
+		if noter, ok := attempted.Supplier.(vouchers.CreditRefusalNoter); ok {
+			readCtx, cancel := context.WithTimeout(context.Background(), creditRefusalReadTimeout)
+			noter.NoteCreditRefused(readCtx)
+			cancel()
+		}
+	}
 	if breaker != nil && breakerWorthy(failure) {
 		if breaker.trip(key, failure.Code+": "+failure.Detail, s.clock().Now()) {
 			s.logger().Error("a supplier failed in a way the next purchase would meet again; it is skipped for a few minutes "+

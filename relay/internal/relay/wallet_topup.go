@@ -349,9 +349,24 @@ func (s HTTPServer) classifyInitiateError(method walletMethod, err error) wallet
 			failure.code, failure.status = walletCodeInvalidBirthYear, http.StatusUnprocessableEntity
 			return failure
 		}
-		if _, ok := apiErr.FieldProblem("provider"); ok {
-			// "بوابة الدفع غير متاحة": the method is off in this Dafa workspace.
+		_, providerProblem := apiErr.FieldProblem("provider")
+		if providerProblem || gatewayNotEnabled(apiErr) {
+			// "بوابة الدفع غير متاحة" on the provider field, or "بوابة الدفع غير
+			// مفعلة لهذه المساحة" as the whole answer: the method is off in this
+			// Dafa workspace. It leaves the offered methods for a while, so the
+			// next payer is not sent to it.
 			failure.code, failure.status = walletCodeMethodUnavailable, http.StatusUnprocessableEntity
+			if s.Wallet.Pauses.pause(method.Key, time.Now()) {
+				s.logger().Error("dafa says a payment method is not enabled for the workspace; it is not offered for a while",
+					"method", method.Key, "pause", walletMethodPause, "detail", failure.detail)
+			}
+			return failure
+		}
+		if payerAccountRefused(apiErr) {
+			// The payer's wallet would not take them on: no such account, or
+			// not enough in it. Theirs to fix (another number, another way to
+			// pay), and nothing was charged.
+			failure.code, failure.status = walletCodePayerRejected, http.StatusUnprocessableEntity
 			return failure
 		}
 		if _, ok := apiErr.FieldProblem("amount"); ok {
@@ -382,6 +397,45 @@ func (s HTTPServer) classifyInitiateError(method walletMethod, err error) wallet
 	default:
 		return walletFailure{code: walletCodeGatewayError, status: http.StatusBadGateway, detail: "the payment request failed"}
 	}
+}
+
+// gatewayNotEnabled reports Dafa's answer that a payment gateway is not switched
+// on for the company's workspace ("بوابة الدفع غير مفعلة لهذه المساحة"), which it
+// sends as a plain sentence, with no field and no code.
+func gatewayNotEnabled(apiErr *dafa.APIError) bool {
+	if apiErr.Status >= 500 {
+		return false
+	}
+	for _, text := range []string{apiErr.Message, apiErr.ProviderMessage, apiErr.MerchantMessage} {
+		if strings.Contains(text, "بوابة الدفع") && (strings.Contains(text, "غير مفعلة") || strings.Contains(text, "غير مفعّلة")) {
+			return true
+		}
+	}
+	return false
+}
+
+// payerAccountRefused reports a payment the payer's own wallet turned away at
+// the start, as seen in production (2026-11): MobiCash's "RAIL_UPSTREAM_ERROR
+// failed to get customer details" for a number it has no account for, and
+// Edfali's "UNCLASSIFIED" with "ACC" (the account) or "BAL" (its balance).
+func payerAccountRefused(apiErr *dafa.APIError) bool {
+	if apiErr.Status >= 500 {
+		return false
+	}
+	text := strings.TrimSpace(apiErr.ProviderMessage)
+	if text == "" {
+		text = strings.TrimSpace(apiErr.Message)
+	}
+	switch strings.ToUpper(apiErr.Code) {
+	case "RAIL_UPSTREAM_ERROR":
+		return strings.Contains(strings.ToLower(text), "customer details")
+	case "UNCLASSIFIED":
+		switch strings.ToUpper(text) {
+		case "ACC", "BAL":
+			return true
+		}
+	}
+	return false
 }
 
 func apiErrorDetail(apiErr *dafa.APIError) string {

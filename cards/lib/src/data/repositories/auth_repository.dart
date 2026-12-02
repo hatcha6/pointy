@@ -24,8 +24,17 @@ class AuthRepository {
     this.attribution,
     Analytics? analytics,
   }) : analytics = analytics ?? NoAnalytics() {
-    api.onSignedOut = () => session.value = null;
+    api.onSignedOut = () {
+      session.value = null;
+      onEnded?.call();
+    };
   }
+
+  /// Told when the relay ended the session under the app (signed out from
+  /// another device, the account deleted elsewhere): what this phone holds of
+  /// the customer goes, as on a sign-out here. Never for a session that only
+  /// could not be read at launch, which is still the customer's.
+  void Function()? onEnded;
 
   final RelayApi api;
 
@@ -41,6 +50,20 @@ class AuthRepository {
   /// Reads the saved session at launch.
   Future<void> restore() async {
     session.value = await sessions.read();
+  }
+
+  /// When the app comes back to the front with no session: the launch may
+  /// have come before the phone's keychain could be read (iOS starts apps
+  /// early and in the background), so it is asked again. A session that is
+  /// there signs the customer back in without a code.
+  Future<void> restoreIfMissing() async {
+    if (session.value != null) {
+      return;
+    }
+    final saved = await sessions.read();
+    if (saved != null && session.value == null) {
+      session.value = saved;
+    }
   }
 
   bool get isSignedIn => session.value != null;
@@ -78,6 +101,9 @@ class AuthRepository {
       Result.guard(() async {
         final answer = await api.post(
           '/v1/customers/auth/verify',
+          // The relay signs this device in again with the code it just
+          // accepted, for a short while: a lost answer is asked again.
+          idempotent: true,
           body: {
             'phone': phone,
             'code': code,
@@ -168,12 +194,29 @@ class AuthRepository {
     }
   }
 
-  /// Deletes the account (App Store guideline 5.1.1(v)).
+  /// Deletes the account (App Store guideline 5.1.1(v)). A deletion whose
+  /// answer was lost may have gone through: asked again, an account the
+  /// relay no longer knows (401/404) is the deletion done.
   Future<Result<void>> deleteAccount() => Result.guard(() async {
-    await api.delete('/v1/customers/me');
+    try {
+      await api.delete('/v1/customers/me', idempotent: true);
+    } on RelayApiException catch (error) {
+      final gone =
+          _deletionSent && (error.status == 401 || error.status == 404);
+      if (!gone) {
+        if (error.isNetwork) {
+          _deletionSent = true;
+        }
+        rethrow;
+      }
+    }
+    _deletionSent = false;
     analytics.accountDeleted();
     await _forget();
   });
+
+  /// A deletion went out and its answer never came back.
+  bool _deletionSent = false;
 
   Future<void> _forget() async {
     await sessions.clear();
@@ -182,9 +225,21 @@ class AuthRepository {
 
   /// A random id kept for this install, so the device list can tell two
   /// phones of the same model apart.
-  Future<String> _deviceId() async {
+  /// The same id for every sign-in of this install, held in memory too: a
+  /// verify sent again after a lost answer must name the same device for
+  /// the relay to take its code again, even where the id could not be
+  /// stored.
+  Future<String> _deviceId() => _device ??= _readDeviceId();
+  Future<String>? _device;
+
+  Future<String> _readDeviceId() async {
     const key = 'cards.device_id';
-    final stored = await preferences?.getString(key);
+    String? stored;
+    try {
+      stored = await preferences?.getString(key);
+    } on Exception {
+      stored = null;
+    }
     if (stored != null && stored.isNotEmpty) {
       return stored;
     }
@@ -193,7 +248,11 @@ class AuthRepository {
       16,
       (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
-    await preferences?.setString(key, id);
+    try {
+      await preferences?.setString(key, id);
+    } on Exception {
+      // Kept for this launch all the same.
+    }
     return id;
   }
 

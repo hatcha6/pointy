@@ -22,7 +22,10 @@ class ShelfModel extends ChangeNotifier {
   ShelfModel({required this.catalog, required this.orders, required this.auth})
     : _signedInAs = auth.session.value?.customerId {
     auth.session.addListener(_onSession);
+    orders.shelfStale.addListener(_onShelfStale);
   }
+
+  void _onShelfStale() => unawaited(_refreshShelf());
 
   String? _signedInAs;
 
@@ -82,7 +85,13 @@ class ShelfModel extends ChangeNotifier {
     }
   }
 
+  /// The shelf and the customer's credit and history, asked together: on a
+  /// slow line the small answers are not kept waiting behind the shelf.
   Future<void> refresh() async {
+    await Future.wait([_refreshShelf(), refreshCustomer()]);
+  }
+
+  Future<void> _refreshShelf() async {
     final result = await catalog.refresh();
     switch (result) {
       case Ok(:final value):
@@ -93,11 +102,30 @@ class ShelfModel extends ChangeNotifier {
     }
     loading = false;
     notifyListeners();
-    await refreshCustomer();
   }
 
-  /// Credit and history, when someone is signed in.
-  Future<void> refreshCustomer() async {
+  /// Credit and history, when someone is signed in. Asked once at a time: a
+  /// purchase moves [OrdersRepository.changes] at its placing and again at its
+  /// payment, and signing in asks from two places; callers meanwhile share the
+  /// answer on its way, and one more read follows it so the last ask is
+  /// answered with what came after it.
+  Future<void> refreshCustomer() {
+    final running = _customerRefresh;
+    if (running != null) {
+      return _customerAgain ??= running.then((_) {
+        _customerAgain = null;
+        return refreshCustomer();
+      });
+    }
+    return _customerRefresh = _refreshCustomer().whenComplete(
+      () => _customerRefresh = null,
+    );
+  }
+
+  Future<void>? _customerRefresh;
+  Future<void>? _customerAgain;
+
+  Future<void> _refreshCustomer() async {
     if (!auth.isSignedIn) {
       credit = Money.zero;
       history = const [];
@@ -148,6 +176,7 @@ class ShelfModel extends ChangeNotifier {
   void dispose() {
     _searched?.cancel();
     auth.session.removeListener(_onSession);
+    orders.shelfStale.removeListener(_onShelfStale);
     super.dispose();
   }
 

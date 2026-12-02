@@ -574,11 +574,41 @@ abstract class AppLocalizations {
   /// **'تغيّر السعر إلى {amount}. راجعه ثم أكمل.'**
   String errPriceChanged(String amount);
 
-  /// Card cannot be bought now.
+  /// Card cannot be bought now (out of stock at the supplier); nothing was charged.
   ///
   /// In ar, this message translates to:
-  /// **'هذا الكرت غير متوفر الآن.'**
+  /// **'هذا الكرت غير متوفر الآن، ولم يُخصم أي مبلغ. جرّب فئة أخرى أو عُد لاحقاً.'**
   String get errItemUnavailable;
+
+  /// Disabled pay button once the relay said the card cannot be bought.
+  ///
+  /// In ar, this message translates to:
+  /// **'غير متوفر الآن'**
+  String get itemUnavailableAction;
+
+  /// The payment gateway turned this payment method off.
+  ///
+  /// In ar, this message translates to:
+  /// **'طريقة الدفع هذه متوقفة الآن. اختر طريقة أخرى.'**
+  String get errMethodUnavailable;
+
+  /// The payer's wallet provider refused the number or account at the start; nothing was charged.
+  ///
+  /// In ar, this message translates to:
+  /// **'لم يقبل مزوّد الدفع هذا الحساب. تأكد من الرقم أو اختر طريقة أخرى. لم يُخصم شيء.'**
+  String get errPayerRejected;
+
+  /// Order page: the order was closed before payment because the card ran out.
+  ///
+  /// In ar, this message translates to:
+  /// **'الكرت غير متوفر الآن'**
+  String get unavailableTitle;
+
+  /// Order page body for an order closed before payment because the card ran out.
+  ///
+  /// In ar, this message translates to:
+  /// **'نفد هذا الكرت قبل الدفع، فلم يُخصم أي مبلغ. جرّب فئة أخرى أو عُد لاحقاً.'**
+  String get unavailableBody;
 
   /// Payment could not start.
   ///
@@ -849,6 +879,18 @@ abstract class AppLocalizations {
   /// In ar, this message translates to:
   /// **'الكرت مدفوع ومحفوظ. سيظهر رقمه السري هنا خلال لحظات.'**
   String get codesPendingBody;
+
+  /// The paid card's code has not arrived after waiting on the reveal page; offered with a retry.
+  ///
+  /// In ar, this message translates to:
+  /// **'الكرت مدفوع ومحفوظ، لكن رمزه يتأخر من المورّد. سيظهر في «كروتي» فور وصوله.'**
+  String get codesLateBody;
+
+  /// Offers page title when the offers could not be read (no connection).
+  ///
+  /// In ar, this message translates to:
+  /// **'تعذّر تحميل العروض'**
+  String get offersLoadFailedTitle;
 
   /// Filter: unused cards.
   ///
@@ -1377,6 +1419,72 @@ abstract class AppLocalizations {
   /// In ar, this message translates to:
   /// **'رفض البنك العملية. تأكّد من بيانات البطاقة ورصيدها، أو جرّب بطاقة أخرى.'**
   String get cardErrDeclined;
+
+  /// The card's bank refused with «Do Not Honour» (ISO 05): no reason given.
+  ///
+  /// In ar, this message translates to:
+  /// **'رفض بنكك العملية دون ذكر السبب، وغالباً لأن البطاقة غير مفعّلة للدفع عبر الإنترنت. تواصل مع بنكك لتفعيلها، أو جرّب بطاقة أخرى.'**
+  String get cardDeclinedNotHonoured;
+
+  /// The card's bank refused for insufficient funds.
+  ///
+  /// In ar, this message translates to:
+  /// **'الرصيد في بطاقتك لا يكفي لهذه العملية. اشحنها أو جرّب بطاقة أخرى.'**
+  String get cardDeclinedFunds;
+
+  /// The card's bank refused an expired card.
+  ///
+  /// In ar, this message translates to:
+  /// **'انتهت صلاحية هذه البطاقة. استخدم بطاقة أخرى.'**
+  String get cardDeclinedExpiredCard;
+
+  /// The card's bank does not know the card number.
+  ///
+  /// In ar, this message translates to:
+  /// **'لم يتعرّف بنكك على هذه البطاقة. تحقّق من رقمها وأعد المحاولة.'**
+  String get cardDeclinedInvalidCard;
+
+  /// The card's bank says the card is not activated for online purchases.
+  ///
+  /// In ar, this message translates to:
+  /// **'بطاقتك غير مفعّلة للشراء عبر الإنترنت. فعّلها من تطبيق بنكك أو بالاتصال به أو من أحد فروعه، ثم أعد المحاولة. لم يُخصم شيء.'**
+  String get cardDeclinedNotEnabledOnline;
+
+  /// The card's bank does not permit this kind of transaction.
+  ///
+  /// In ar, this message translates to:
+  /// **'بنكك لا يسمح بالدفع عبر الإنترنت بهذه البطاقة. تواصل معه لتفعيله، أو جرّب بطاقة أخرى.'**
+  String get cardDeclinedNotPermitted;
+
+  /// The card's bank says the card is restricted.
+  ///
+  /// In ar, this message translates to:
+  /// **'هذه البطاقة مقيّدة لدى بنكك. تواصل معه، أو جرّب بطاقة أخرى.'**
+  String get cardDeclinedRestricted;
+
+  /// The card's bank refused over a limit.
+  ///
+  /// In ar, this message translates to:
+  /// **'تتجاوز العملية الحدّ المسموح لبطاقتك. تواصل مع بنكك، أو جرّب بطاقة أخرى.'**
+  String get cardDeclinedOverLimit;
+
+  /// The card's bank is unavailable.
+  ///
+  /// In ar, this message translates to:
+  /// **'نظام بنكك لا يستجيب الآن، ولم يُخصم شيء. حاول بعد قليل.'**
+  String get cardDeclinedBankUnavailable;
+
+  /// The card's bank reports the card lost, stolen or blocked.
+  ///
+  /// In ar, this message translates to:
+  /// **'لا يمكن الدفع بهذه البطاقة. تواصل مع بنكك.'**
+  String get cardDeclinedBlocked;
+
+  /// The card's bank verification (its code) failed.
+  ///
+  /// In ar, this message translates to:
+  /// **'لم ينجح التحقق من بنكك، ولم يُخصم شيء. أعد المحاولة وأدخل الرمز الذي يصلك من البنك.'**
+  String get cardDeclinedAuthentication;
 
   /// No description provided for @cardErrExpiry.
   ///
@@ -1977,6 +2085,18 @@ abstract class AppLocalizations {
   /// In ar, this message translates to:
   /// **'لصق'**
   String get pasteAction;
+
+  /// Button under the one-time code boxes that pastes the code from the clipboard.
+  ///
+  /// In ar, this message translates to:
+  /// **'لصق الرمز'**
+  String get pasteCode;
+
+  /// Shown when the clipboard holds no digits to paste into the one-time code.
+  ///
+  /// In ar, this message translates to:
+  /// **'لا يوجد رمز في الحافظة. انسخ الرسالة أو الرمز ثم حاول مجدداً.'**
+  String get pasteNoCode;
 
   /// Shown when the browser refuses to let the paste button read the clipboard.
   ///

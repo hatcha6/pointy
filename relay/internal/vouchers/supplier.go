@@ -436,6 +436,17 @@ type BalanceReader interface {
 	LastBalance() (amount *big.Rat, currency string, readAt time.Time, ok bool)
 }
 
+// CreditRefusalNoter is a BalanceReader told that the supplier just refused a
+// purchase for want of balance (FailureCredit). Its last read balance is then
+// known to be wrong: it believes nothing is left, at once, so the cards the
+// account cannot pay for leave the shelf before the next customer pays for one,
+// and reads the real balance again (ctx bounds that read). On 2026-12-01 the
+// relay kept believing a 67 LYD BN Plus reading through fourteen refusals that
+// each said 4.49 LYD was left.
+type CreditRefusalNoter interface {
+	NoteCreditRefused(ctx context.Context)
+}
+
 // ErrNameUnknown is Find without the supplier's name for the card: the offers
 // have not been read yet, so a lost purchase cannot be told apart.
 var ErrNameUnknown = errors.New("the supplier's name for this card is not known yet")

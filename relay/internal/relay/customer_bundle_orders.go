@@ -67,6 +67,7 @@ func (s HTTPServer) priceCustomerBundle(
 	}
 	out := pricedBundle{bundle: bundle, tier: tier}
 	prices := make([]*big.Rat, len(items))
+	rankings := make([]supplierRanking, 0, len(items))
 	apart := new(big.Rat)
 	labels := []string{}
 	for i, item := range items {
@@ -91,6 +92,7 @@ func (s HTTPServer) priceCustomerBundle(
 			return pricedBundle{}, unavailable
 		}
 		prices[i] = priced.price
+		rankings = append(rankings, priced.ranking)
 		apart.Add(apart, priced.price)
 		label := itemLabel(priced.located.Item)
 		labels = append(labels, label)
@@ -98,6 +100,10 @@ func (s HTTPServer) priceCustomerBundle(
 			Item: priced.itemKey, Brand: priced.brandKey, Label: label,
 			Price: control.FormatWalletAmount(priced.price), Booked: control.FormatWalletAmount(priced.price),
 		})
+	}
+	if reason := sharedFundsReason(rankings); reason != "" {
+		// Each card alone is affordable, but not all of them at once.
+		return pricedBundle{}, unavailable
 	}
 	carrier := savingCarrier(tier.Parts)
 	booked := new(big.Rat).Sub(prices[carrier], saving)
@@ -196,7 +202,15 @@ func (s HTTPServer) advanceCustomerBundle(
 		}
 		if missing == n {
 			// Nothing bought yet: a card that cannot be had stops the whole
-			// order before any is bought.
+			// order before any is bought, and so do balances that cannot pay
+			// for every card together.
+			if !hasFailure(failures) {
+				rankings := make([]supplierRanking, n)
+				for i := range found {
+					rankings[i] = found[i].ranking
+				}
+				failures[0] = sharedFundsReason(rankings)
+			}
 			for i := range failures {
 				if failures[i] != "" {
 					finished, applied, err := orders.FinishCustomerOrder(ctx, order.ID, false, "item_unavailable", failures[i])
@@ -403,4 +417,13 @@ func customerBundlePayload(order control.CustomerOrder, payload map[string]any) 
 	payload["bundle_items"] = items
 	payload["bundle_refunded"] = refunded
 	payload["refunded"] = control.NormalizeWalletAmount(order.Refunded)
+}
+
+func hasFailure(failures []string) bool {
+	for _, failure := range failures {
+		if failure != "" {
+			return true
+		}
+	}
+	return false
 }

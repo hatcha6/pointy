@@ -12,11 +12,13 @@ import '../../shared/haptics.dart';
 import '../../shared/money_text.dart';
 import '../../data/vault/card_vault.dart';
 import '../../shared/side_back.dart';
+import 'bank_decline.dart';
 import 'card_number.dart';
 import 'card_payment_model.dart';
 import 'moamalat_client.dart';
 import 'three_ds_view.dart';
 import '../../core/analytics/analytics.dart';
+import '../../core/analytics/events.dart';
 import '../../shared/glass_bar.dart';
 import '../../shared/motion.dart';
 
@@ -47,9 +49,11 @@ class CardPaymentPage extends StatefulWidget {
       MaterialPageRoute(
         settings: screenSettings('card_payment'),
         fullscreenDialog: true,
-        // The bank card's number, date and the bank's own page: none of it
-        // in a session replay.
-        builder: (_) => Sensitive(child: CardPaymentPage(order: order)),
+        // Replay follows the payment, but never the card: its number, date
+        // and name are each hidden (a local card has no CVV, so those three
+        // pay), as are the saved cards; the bank's own page is a web view,
+        // which replay blacks out.
+        builder: (_) => CardPaymentPage(order: order),
       ),
     );
     return result ?? CardPaymentResult.closed;
@@ -77,6 +81,9 @@ class _CardPaymentPageState extends State<CardPaymentPage> {
   /// Typing a card even though some are saved.
   bool _manual = false;
 
+  /// The network the typed digits belong to, for its badge.
+  CardNetwork _network = CardNumber.networkOf('');
+
   /// Keep the typed card once it has paid.
   bool _saveCard = false;
   String? _savedNote;
@@ -84,7 +91,14 @@ class _CardPaymentPageState extends State<CardPaymentPage> {
   @override
   void initState() {
     super.initState();
-    _number.addListener(() => setState(() {}));
+    // Only the network's badge follows the digits: the page is rebuilt when
+    // it changes, not on every keystroke.
+    _number.addListener(() {
+      final network = CardNumber.networkOf(_number.text);
+      if (network != _network) {
+        setState(() => _network = network);
+      }
+    });
   }
 
   @override
@@ -100,6 +114,12 @@ class _CardPaymentPageState extends State<CardPaymentPage> {
       moamalat: dependencies.moamalat,
       cards: dependencies.cards,
       order: widget.order,
+      onRefused: (step, error) => dependencies.analytics.cardChargeRefused(
+        widget.order,
+        step: step,
+        code: error.message,
+        detail: error.detail,
+      ),
     )..addListener(_onChange);
     _model.start();
     dependencies.cards.cards().then((cards) {
@@ -151,6 +171,11 @@ class _CardPaymentPageState extends State<CardPaymentPage> {
       return;
     }
     _left = true;
+    if (result == CardPaymentResult.closed && _model.maybeCharged) {
+      // The card may have been charged on the try whose answer was lost:
+      // the order page follows the order rather than calling it off.
+      result = CardPaymentResult.settled;
+    }
     if (result == CardPaymentResult.settled) {
       Haptics.success();
     }
@@ -211,7 +236,20 @@ class _CardPaymentPageState extends State<CardPaymentPage> {
 
   String? _problemText(AppLocalizations l10n) => switch (_model.problem) {
     null => null,
-    CardPaymentProblem.declined => l10n.cardErrDeclined,
+    CardPaymentProblem.declined => switch (_model.decline) {
+      BankDecline.notHonoured => l10n.cardDeclinedNotHonoured,
+      BankDecline.insufficientFunds => l10n.cardDeclinedFunds,
+      BankDecline.expiredCard => l10n.cardDeclinedExpiredCard,
+      BankDecline.invalidCard => l10n.cardDeclinedInvalidCard,
+      BankDecline.notEnabledOnline => l10n.cardDeclinedNotEnabledOnline,
+      BankDecline.notPermitted => l10n.cardDeclinedNotPermitted,
+      BankDecline.restricted => l10n.cardDeclinedRestricted,
+      BankDecline.overLimit => l10n.cardDeclinedOverLimit,
+      BankDecline.bankUnavailable => l10n.cardDeclinedBankUnavailable,
+      BankDecline.blocked => l10n.cardDeclinedBlocked,
+      BankDecline.authentication => l10n.cardDeclinedAuthentication,
+      BankDecline.other || null => l10n.cardErrDeclined,
+    },
     CardPaymentProblem.expiry => l10n.cardErrExpiry,
     CardPaymentProblem.network => l10n.cardErrNetwork,
     CardPaymentProblem.verification => l10n.cardErrVerification,
@@ -229,10 +267,12 @@ class _CardPaymentPageState extends State<CardPaymentPage> {
         _model.stage == CardPaymentStage.confirming;
     return PopScope(
       // Leaving the bank's page goes back to the card, not out of paying.
-      canPop: !verifying && !settling,
+      canPop: !verifying && !settling && !_model.maybeCharged,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && verifying) {
           _model.verificationAbandoned();
+        } else if (!didPop && !settling && _model.maybeCharged) {
+          _leave(CardPaymentResult.closed);
         }
       },
       child: SideBack(
@@ -345,9 +385,13 @@ class _CardPaymentPageState extends State<CardPaymentPage> {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final busy = _model.stage != CardPaymentStage.form;
-    final network = CardNumber.networkOf(_number.text);
+    final network = _network;
     final problem = _problemText(l10n);
-    final amount = Money(_model.amount ?? 0);
+    // Before a checkout is open (it could not be, on a lost connection),
+    // the order's own figure.
+    final amount = _model.amount == null
+        ? _model.order.amountToPay
+        : Money(_model.amount!);
     final numeric = PointyTypography.numeric(theme.textTheme.titleMedium!);
     final chosen = _chosen;
     final usingSaved = _saved.isNotEmpty && !_manual && chosen != null;
@@ -368,11 +412,13 @@ class _CardPaymentPageState extends State<CardPaymentPage> {
             const SizedBox(height: CardsSpace.lg),
           ],
           if (usingSaved) ...[
-            _SavedCards(
-              cards: _saved,
-              chosen: _chosen,
-              enabled: !busy,
-              onChoose: (card) => setState(() => _chosen = card),
+            Sensitive(
+              child: _SavedCards(
+                cards: _saved,
+                chosen: _chosen,
+                enabled: !busy,
+                onChoose: (card) => setState(() => _chosen = card),
+              ),
             ),
             if (_savedNote != null) ...[
               const SizedBox(height: CardsSpace.md),
@@ -391,98 +437,102 @@ class _CardPaymentPageState extends State<CardPaymentPage> {
             // The number and the expiry share a row, as on the card itself.
             // Local cards carry no CVV: the number, the expiry and the
             // holder's name are all Moamalat asks for.
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  // The network's mark only where it leaves the 16 digits
-                  // room: on a narrow phone the number comes first.
-                  child: LayoutBuilder(
-                    builder: (context, box) => TextField(
-                      controller: _number,
+            Sensitive(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    // The network's mark only where it leaves the 16 digits
+                    // room: on a narrow phone the number comes first.
+                    child: LayoutBuilder(
+                      builder: (context, box) => TextField(
+                        controller: _number,
+                        enabled: !busy,
+                        keyboardType: TextInputType.number,
+                        textDirection: TextDirection.ltr,
+                        textAlign: TextAlign.left,
+                        textInputAction: TextInputAction.next,
+                        autofillHints: const [AutofillHints.creditCardNumber],
+                        inputFormatters: const [CardNumberFormatter()],
+                        style: numeric,
+                        decoration: InputDecoration(
+                          labelText: l10n.cardNumberLabel,
+                          hintText: '0000 0000 0000 0000',
+                          hintTextDirection: TextDirection.ltr,
+                          errorText: _numberError,
+                          errorMaxLines: 2,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: CardsSpace.md,
+                            vertical: CardsSpace.lg,
+                          ),
+                          suffixIcon: box.maxWidth >= 250
+                              ? _NetworkBadge(network: network)
+                              : null,
+                        ),
+                        onChanged: (_) {
+                          if (_numberError != null) {
+                            setState(() => _numberError = null);
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: CardsSpace.md),
+                  SizedBox(
+                    width: 124,
+                    child: TextField(
+                      controller: _expiry,
                       enabled: !busy,
                       keyboardType: TextInputType.number,
                       textDirection: TextDirection.ltr,
                       textAlign: TextAlign.left,
                       textInputAction: TextInputAction.next,
-                      autofillHints: const [AutofillHints.creditCardNumber],
-                      inputFormatters: const [CardNumberFormatter()],
+                      autofillHints: const [
+                        AutofillHints.creditCardExpirationDate,
+                      ],
+                      inputFormatters: const [ExpiryFormatter()],
                       style: numeric,
                       decoration: InputDecoration(
-                        labelText: l10n.cardNumberLabel,
-                        hintText: '0000 0000 0000 0000',
+                        labelText: l10n.cardExpiryLabel,
+                        hintText: 'MM/YY',
                         hintTextDirection: TextDirection.ltr,
-                        errorText: _numberError,
-                        errorMaxLines: 2,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: CardsSpace.md,
-                          vertical: CardsSpace.lg,
-                        ),
-                        suffixIcon: box.maxWidth >= 250
-                            ? _NetworkBadge(network: network)
-                            : null,
+                        errorText: _expiryError,
+                        errorMaxLines: 3,
                       ),
                       onChanged: (_) {
-                        if (_numberError != null) {
-                          setState(() => _numberError = null);
+                        if (_expiryError != null) {
+                          setState(() => _expiryError = null);
                         }
                       },
                     ),
                   ),
-                ),
-                const SizedBox(width: CardsSpace.md),
-                SizedBox(
-                  width: 124,
-                  child: TextField(
-                    controller: _expiry,
-                    enabled: !busy,
-                    keyboardType: TextInputType.number,
-                    textDirection: TextDirection.ltr,
-                    textAlign: TextAlign.left,
-                    textInputAction: TextInputAction.next,
-                    autofillHints: const [
-                      AutofillHints.creditCardExpirationDate,
-                    ],
-                    inputFormatters: const [ExpiryFormatter()],
-                    style: numeric,
-                    decoration: InputDecoration(
-                      labelText: l10n.cardExpiryLabel,
-                      hintText: 'MM/YY',
-                      hintTextDirection: TextDirection.ltr,
-                      errorText: _expiryError,
-                      errorMaxLines: 3,
-                    ),
-                    onChanged: (_) {
-                      if (_expiryError != null) {
-                        setState(() => _expiryError = null);
-                      }
-                    },
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
             const SizedBox(height: CardsSpace.lg),
-            TextField(
-              controller: _name,
-              enabled: !busy,
-              keyboardType: TextInputType.name,
-              textCapitalization: TextCapitalization.characters,
-              textInputAction: TextInputAction.done,
-              autofillHints: const [AutofillHints.creditCardName],
-              inputFormatters: [LengthLimitingTextInputFormatter(50)],
-              decoration: InputDecoration(
-                labelText: l10n.cardNameLabel,
-                errorText: _nameError,
-                prefixIcon: const Icon(Icons.person_outline_rounded),
+            Sensitive(
+              child: TextField(
+                controller: _name,
+                enabled: !busy,
+                keyboardType: TextInputType.name,
+                textCapitalization: TextCapitalization.characters,
+                textInputAction: TextInputAction.done,
+                autofillHints: const [AutofillHints.creditCardName],
+                inputFormatters: [LengthLimitingTextInputFormatter(50)],
+                decoration: InputDecoration(
+                  labelText: l10n.cardNameLabel,
+                  errorText: _nameError,
+                  prefixIcon: const Icon(Icons.person_outline_rounded),
+                ),
+                onChanged: (_) {
+                  if (_nameError != null) {
+                    setState(() => _nameError = null);
+                  }
+                },
+                // Done only closes the keyboard: the save switch and the pay
+                // button below are the customer's next step, never skipped.
+                onSubmitted: (_) => FocusScope.of(context).unfocus(),
               ),
-              onChanged: (_) {
-                if (_nameError != null) {
-                  setState(() => _nameError = null);
-                }
-              },
-              // Done only closes the keyboard: the save switch and the pay
-              // button below are the customer's next step, never skipped.
-              onSubmitted: (_) => FocusScope.of(context).unfocus(),
             ),
             if (CardsScope.of(context).cards.available) ...[
               const SizedBox(height: CardsSpace.md),

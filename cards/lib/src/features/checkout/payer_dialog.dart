@@ -6,6 +6,7 @@ import '../../../l10n/generated/app_localizations.dart';
 import '../../core/money.dart';
 import '../../data/models/order.dart';
 import '../../design/cards_tokens.dart';
+import '../../shared/phone_input_formatter.dart';
 import '../../shared/money_text.dart';
 import '../../shared/motion.dart';
 import 'payment_memory.dart';
@@ -79,6 +80,10 @@ class _PayerDialogState extends State<_PayerDialog> {
     final mark = PaymentMethodMarks.of(method.provider);
     final numeric = PointyTypography.numeric(theme.textTheme.titleMedium!);
     return AlertDialog(
+      // With the keyboard up the dialog loses most of its height; without
+      // scrolling the content is clipped and the actions paint over the
+      // "remember" row (seen on Sadad, which adds the birth-year field).
+      scrollable: true,
       title: Row(
         children: [
           if (mark != null) ...[
@@ -108,7 +113,10 @@ class _PayerDialogState extends State<_PayerDialog> {
                 keyboardType: TextInputType.number,
                 textDirection: TextDirection.ltr,
                 inputFormatters: [
-                  FilteringTextInputFormatter.allow(RegExp(r'[0-9 ]')),
+                  PhoneInputFormatter(
+                    allowed: RegExp(r'[0-9 ]'),
+                    maxLength: 24,
+                  ),
                 ],
                 style: numeric,
                 decoration: InputDecoration(

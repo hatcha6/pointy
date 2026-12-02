@@ -776,6 +776,17 @@ func TestWalletTopUpGatewayRefusals(t *testing.T) {
 		"payer unknown": {control.WalletTopUpMethodDafaEdfali,
 			fakeDafaAnswer{status: 400, body: `{"status":400,"type":"BadRequest","message":"الرقم غير مشترك في الخدمة.","data":{"code":"PAYER_NOT_FOUND","fault":"payer","retryable":false}}`},
 			http.StatusUnprocessableEntity, walletCodePayerRejected, "الرقم غير مشترك في الخدمة."},
+		// Seen in production, 2026-11: Dafa's answers that are not about our
+		// request but about the workspace, or the payer's own wallet.
+		"workspace off": {control.WalletTopUpMethodDafaEdfali,
+			fakeDafaAnswer{status: 400, body: `{"status":400,"type":"BadRequest","message":"بوابة الدفع غير مفعلة لهذه المساحة"}`},
+			http.StatusUnprocessableEntity, walletCodeMethodUnavailable, ""},
+		"mobicash has no such customer": {control.WalletTopUpMethodDafaMobiCash,
+			fakeDafaAnswer{status: 400, body: `{"status":400,"type":"BadRequest","message":"تعذر بدء الدفع","data":{"code":"RAIL_UPSTREAM_ERROR","fault":"provider","provider_message":"failed to get customer details: API returned status: ERROR"}}`},
+			http.StatusUnprocessableEntity, walletCodePayerRejected, ""},
+		"edfali balance": {control.WalletTopUpMethodDafaEdfali,
+			fakeDafaAnswer{status: 400, body: `{"status":400,"type":"BadRequest","message":"تعذر بدء الدفع","data":{"code":"UNCLASSIFIED","provider_message":"BAL"}}`},
+			http.StatusUnprocessableEntity, walletCodePayerRejected, ""},
 		"busy": {control.WalletTopUpMethodDafaEdfali,
 			fakeDafaAnswer{status: 429, body: `{"status":429,"type":"TooManyRequests","message":"slow down"}`},
 			http.StatusServiceUnavailable, walletCodeGatewayBusy, ""},

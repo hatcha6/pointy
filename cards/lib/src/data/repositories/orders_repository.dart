@@ -117,15 +117,60 @@ class OrdersRepository {
   /// «اشترِ مجدداً» and the credit follow a purchase at once.
   final ValueNotifier<int> changes = ValueNotifier(0);
 
+  /// Moves when the relay refused a card the shelf still offers (its
+  /// supplier ran out, or cannot be paid): the shelf listens and reads the
+  /// catalog again, so the card stops looking buyable.
+  final ValueNotifier<int> shelfStale = ValueNotifier(0);
+
+  /// The order a refusal ended, when the refusal carries it: the relay closes
+  /// an order before any money moves when its card cannot be bought, or after
+  /// too many wrong codes, and sends it back. Null for any other refusal, or
+  /// an order still open.
+  Future<CardOrder?> endedBy(Object error) async {
+    if (error is! RelayApiException) {
+      return null;
+    }
+    final raw = error.body['order'];
+    if (raw is! Map<String, dynamic>) {
+      return null;
+    }
+    final order = CardOrder.fromJson(raw);
+    if (order.id.isEmpty || order.status.isOpen) {
+      return null;
+    }
+    changes.value++;
+    return _track(order);
+  }
+
   /// Told once of each order of this phone's that becomes paid, however it
   /// was paid: what the payment memory learns the customer's way to pay from.
   void Function(CardOrder order)? onPaid;
 
-  Future<Result<CheckoutOptions>> checkoutOptions() => Result.guard(() async {
-    return CheckoutOptions.fromJson(
-      await api.get('/v1/customers/payment-methods'),
+  /// The ways to pay, kept ten minutes: they change when the company turns
+  /// one on or off, not between two checkouts, and every checkout used to
+  /// wait on reading them again.
+  Future<Result<CheckoutOptions>> checkoutOptions() async {
+    final kept = _options;
+    if (kept != null &&
+        DateTime.now().difference(kept.at) < const Duration(minutes: 10)) {
+      return Ok(kept.options);
+    }
+    final result = await Result.guard(
+      () async => CheckoutOptions.fromJson(
+        await api.get('/v1/customers/payment-methods'),
+      ),
     );
-  });
+    if (result case Ok(:final value)) {
+      _options = (options: value, at: DateTime.now());
+    }
+    return result;
+  }
+
+  ({CheckoutOptions options, DateTime at})? _options;
+
+  /// The gateway refused a way to pay as switched off: the next checkout
+  /// reads them again.
+  void forgetCheckoutOptions() => _options = null;
 
   /// The price an order of [itemKey] placed now is charged, held a while.
   Future<Result<PriceQuote?>> quote(String itemKey) => Result.guard(() async {
@@ -142,6 +187,8 @@ class OrdersRepository {
         final answer = await api.post(
           '/v1/customers/orders',
           signedIn: true,
+          // The relay answers a repeat of the key with the order it placed.
+          idempotent: true,
           body: {
             'item': request.itemKey,
             'quantity': request.quantity,
@@ -230,6 +277,9 @@ class OrdersRepository {
       await api.post(
         '/v1/customers/orders/$orderId/card/complete',
         signedIn: true,
+        // A nudge to Dafa's confirm, which takes the same receipt again
+        // (its own page retries it): safe to send again on a lost answer.
+        idempotent: true,
         body: {'receipt': receipt},
       ),
     );
@@ -405,11 +455,16 @@ class OrdersRepository {
     ];
   });
 
-  Future<Result<CreditStatement>> credit() => Result.guard(() async {
-    return CreditStatement.fromJson(
-      await api.get('/v1/customers/credit', signedIn: true),
-    );
-  });
+  /// The credit statement. Asked by the shelf and «حسابي» on the same
+  /// purchase: callers that ask while an answer is on its way share it.
+  Future<Result<CreditStatement>> credit() =>
+      _credit ??= Result.guard(() async {
+        return CreditStatement.fromJson(
+          await api.get('/v1/customers/credit', signedIn: true),
+        );
+      }).whenComplete(() => _credit = null);
+
+  Future<Result<CreditStatement>>? _credit;
 
   /// The open orders kept from an earlier launch, read once.
   Future<void> _restore() => _restoring ??= () async {

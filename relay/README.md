@@ -1401,283 +1401,32 @@ sends later.
 - `POINTY_RELAY_SMS_DELIVERY_SYNC_INTERVAL` — delivery-log sync (`5m`; `0` off;
   floor `1m`).
 
-### Message templates
-
-Every kind maps to one approved Resala template. Django owns the canonical text
-(`backend/apps/messaging/sms_templates.py`) and renders its own copy; the relay
-maps the kind to the template id, checks each known kind's variable count and
-consent class, and returns Resala's approved body with the values filled in as
-`content`. Values are positional: the first fills `$1`, the second `$2`, and so
-on.
-
-| kind | consent | text to register | variables |
-|---|---|---|---|
-| `test` | transactional | `رسالة تجريبية من $1 عبر دفتر: خدمة الرسائل تعمل بنجاح.` | `$1` shop name |
-| `invoice` | transactional | `شكرًا لتسوقك من $1. فاتورتك رقم $2 بقيمة $3.` | `$1` shop, `$2` invoice number, `$3` invoice total |
-| `invoice_link` | transactional | `شكرًا لتسوقك من $1. فاتورتك رقم $2 بقيمة $3. لعرضها: $4` | `$1` shop, `$2` invoice number, `$3` invoice total, `$4` invoice link |
-| `debt_reminder` | transactional | `تذكير من $1: لديك مبلغ مستحق قدره $2 على $3. نرجو المبادرة بالسداد.` | `$1` shop, `$2` amount due, `$3` what it is owed on (e.g. «الفاتورة رقم 000123») |
-| `debt_reminder_link` | transactional | `تذكير من $1: لديك مبلغ مستحق قدره $2 على $3. التفاصيل: $4` | as `debt_reminder`, `$4` invoice link |
-| `consignment_sale` | transactional | `مرحبًا $1، تم بيع أمانتكم $2 (رقم $3) لدى $4. صافي المستحق لكم $5، نرجو زيارتنا لاستلامه.` | `$1` consignor's name, `$2` item name, `$3` item number, `$4` shop, `$5` net amount owed |
-| `consignment_payout` | transactional | `$1: تم تسليمكم مبلغ $2 بموجب السند رقم $3 مقابل بيع $4. شكرًا لتعاملكم معنا.` | `$1` shop, `$2` amount, `$3` voucher number, `$4` item name |
-| `consignment_claim` | transactional | `$1: تم تسليمكم مبلغ $2 تسويةً عن $3 بموجب المحضر $4، سند الصرف رقم $5.` | `$1` shop, `$2` amount, `$3` item name, `$4` incident report number, `$5` payment voucher number |
-| `consignment_unclaimed` | transactional | `مرحبًا $1، لكم لدى $2 مبلغ $3 من بيع $4 منذ $5، نرجو زيارتنا لاستلامه.` | `$1` consignor's name, `$2` shop, `$3` amount still owed, `$4` the item and its number (e.g. «هاتف سامسونج A54 (رقم U-0042)») or a count (e.g. «3 من أماناتكم»), `$5` how long it has waited (e.g. «30 يومًا») |
-| `batch_recall` | transactional | `تنبيه هام من $1: يرجى التوقف عن استخدام $2 (دفعة رقم $3) ومراجعتنا فورًا لإرجاعه واسترداد قيمته كاملة. للاستفسار: $4` | `$1` shop, `$2` item name, `$3` batch number, `$4` shop phone |
-| `month_end_report` | transactional | `$1 - إقفال $2: المبيعات $3، الربح الإجمالي $4، صافي الربح $5، النقدية $6، ذمم العملاء $7. التقرير الكامل في التطبيق.` | `$1` shop, `$2` month, `$3` sales, `$4` gross profit, `$5` net profit, `$6` cash, `$7` customer receivables |
-| `direct` | transactional | `رسالة من $1: $2` | `$1` shop, `$2` the staff member's free text |
-| `marketing` | marketing | `عرض من $1: $2 (لإيقاف العروض أبلغ المحل)` | `$1` shop, `$2` the offer's free text |
-| `quotation` | transactional | `$1: عرض السعر $2 بقيمة $3، $4.` | `$1` shop, `$2` quotation number, `$3` quotation total, `$4` how long it holds (e.g. «ساري حتى 2026/10/20») |
-| `quotation_link` | transactional | `$1: عرض السعر $2 بقيمة $3، $4. لعرضه: $5` | as `quotation`, `$5` quotation link |
-| `refund_issued` | transactional | `$1: سُجّل مرتجع بقيمة $2 على فاتورتكم رقم $3.` | `$1` shop, `$2` amount returned, `$3` invoice number |
-| `warranty_registered` | transactional | `$1: ضمان $2 ($3) حتى $4.` | `$1` shop, `$2` item name, `$3` serial number / IMEI, `$4` warranty end date |
-| `credit_invoice` | transactional | `$1: عليكم $3 من الفاتورة $2، $4.` | `$1` shop, `$2` invoice number, `$3` amount still owed, `$4` when it falls due (e.g. «تستحق في 2026/10/15») |
-| `payment_received` | transactional | `$1: استلمنا منكم $2، والمتبقي على حسابكم $3.` | `$1` shop, `$2` amount paid, `$3` what the account still owes |
-| `account_balance` | transactional | `$1: المستحق على حسابكم حتى $2 هو $3.` | `$1` shop, `$2` date, `$3` amount owed |
-| `due_date_changed` | transactional | `$1: استحقاق فاتورتكم $2 أصبح $3، المتبقي $4.` | `$1` shop, `$2` invoice number, `$3` new due date, `$4` amount still owed |
-| `job_received` | transactional | `$1: استلمنا $2، رقم طلبكم $3.` | `$1` shop, `$2` the item (e.g. «هاتف سامسونج A54»), `$3` job number |
-| `job_estimate` | transactional | `$1: تكلفة طلبكم ($2) $3، ننتظر موافقتكم.` | `$1` shop, `$2` the item, `$3` estimated cost |
-| `job_ready` | transactional | `$1: طلبكم ($2) جاهز للاستلام.` | `$1` shop, `$2` the item |
-| `job_ready_due` | transactional | `$1: طلبكم ($2) جاهز للاستلام، المتبقي $3.` | `$1` shop, `$2` the item, `$3` amount still owed |
-| `job_returned` | transactional | `$1: طلبكم ($2) جاهز للاستلام دون إصلاح.` | `$1` shop, `$2` the item |
-| `job_pickup_reminder` | transactional | `$1: طلبكم ($2) بانتظار استلامكم منذ $3.` | `$1` shop, `$2` the item, `$3` how long it has waited (e.g. «3 أيام») |
-| `job_delivered` | transactional | `$1: شكرًا لكم، ضمان ($2) ساري حتى $3.` | `$1` shop, `$2` the item, `$3` warranty end date |
-| `payroll_paid` | transactional | `$1: صُرف راتبكم عن $2، والصافي $3.` | `$1` shop, `$2` month, `$3` net pay |
-
-`direct` and `marketing` carry free text in `$2`, and Resala may refuse to
-approve a free-text template; those kinds then stay unconfigured and fail with
-`template_not_configured` — never silently.
-
-To register the templates:
-
-1. Sign in to the Resala dashboard with the company account and open
-   **قوالب الرسائل** (message templates).
-2. Create one template per kind above, pasting the Arabic text **exactly** —
-   `$1`, `$2`, … are Resala's variable placeholders, in order.
-3. Wait for Resala to approve it (status `APPROVED`).
-4. Copy its id with **نسخ معرف القالب** (copy template id).
-5. Put every id into one JSON object and restart/redeploy the relay:
-
-   ```sh
-   POINTY_RELAY_SMS_TEMPLATES='{"test":"<uuid>","invoice":"<uuid>","invoice_link":"<uuid>","debt_reminder":"<uuid>"}'
-   ```
-
-6. Check with `pointy-relay sms config`: a kind without an id shows `MISSING`,
-   and its sends fail with `422 template_not_configured`.
-7. Send a test message from the app's messaging settings (the `test` kind).
-
-Changing a text means registering it again and pointing the kind at the new id.
-A kind configured here that the relay does not know is still sendable (so a new
-kind needs no relay deploy), just without the variable-count check; the startup
-log warns about it.
-
-### Test mode
-
-`POINTY_RELAY_SMS_TEST_MODE=true` adds Resala's `&test` flag to every send:
-nothing reaches a phone and nothing is charged. It is the `.env.example`
-default, and `make relay-run` forces it unless you pass
-`RELAY_SMS_TEST_MODE=false`, so a dev relay holding the real token cannot text
-customers by accident. A shop can also send one message in test mode with
-`"test": true`. Test sends are recorded in the ledger (`test_mode`), never count
-against the cap, and are not delivery-tracked. If Resala reports `is_prod:false`
-for a send the relay did not mark as a test, the ledger records it as a test
-too, so it is never billed to the shop.
-
-### Delivery sync
-
-Resala's send answer carries no message id and there is no delivery webhook, so
-delivery is read back from its log. Every
-`POINTY_RELAY_SMS_DELIVERY_SYNC_INTERVAL` the relay loads real sends still at
-`sent` from the last 48 hours (at most 500), pages through
-`GET /sent-view?filters=source:message&paginate=100&sorts=-created_at` (newest
-first; stopping once rows are 15 minutes older than the oldest candidate, or
-after 10 pages), and matches each message to at most one log row: the same
-number, a Resala timestamp within 10 minutes of the send, preferring an
-identical content hash, then the nearest time. `delivered` → delivered;
-`undelivered`, `failed`, `rejected`, `expired` → undelivered; `sent` records
-Resala's id on the row (pinning the match for later syncs); `null`/`accepted`
-wait for the next sync. The sync runs only with a token configured, and never
-calls Resala when nothing awaits a report.
-
-**Held messages.** The same read settles every held message (oldest 200). One
-matches a log row only with the **identical text** (the hash recorded at claim),
-the same number, a Resala timestamp within 15 minutes of the send, and a row no
-other ledger row owns already (a resend of the same text that went out keeps
-its own row; between two candidates the nearer in time wins). Found: the hold
-ends, the message takes the row's status and id and stays paid for (settled to
-the parts of the logged text); its cost — which only Resala's lost answer
-carried — is estimated at what Resala charged per part on the latest send, so
-`sms usage` keeps a true margin. Not found: refunded once it has been held 15
-minutes **and** the read reached back past its window — paging goes up to 50
-pages for a held message, so a busy log does not leave it unsettled; a read that
-did not reach back far enough leaves it for the next sync. A hold the log could
-not settle in 48 hours (Resala's log unreadable all that time) is refunded
-unchecked with an **ERROR** log. `/v1/status` counts the outcomes in
-`sms_checks_by_outcome` (`kept`, `refunded`, `expired`), and `sms log` shows an
-open hold as `checking`, its price `held`.
-
-### Operator CLI
-
-```sh
-pointy-relay sms usage                                     # this month, busiest shop first; parts, cost, charged, margin
-pointy-relay sms usage --from 2026-09-01 --to 2026-09-30   # Libyan days, --to inclusive
-pointy-relay sms log --installation <id> --status failed --limit 20   # parts and charge per message; numbers masked; --json for full rows
-pointy-relay sms config                                    # templates (MISSING ones flagged), price per part, which approved texts are known, test mode, limits
-```
-
-### Operations
-
-- **Empty wallet.** When the company's Resala wallet runs dry, Resala answers
-  `400 wallet must have at least 0.15 LYD to send an sms`: every send fails with
-  `502 provider_credit`, and the relay logs an **ERROR**
-  (`resala wallet is empty: top up the company account`). Top the wallet up in
-  the Resala dashboard; nothing needs restarting. Failed sends are free, so no
-  shop loses allowance to the outage, and Django does not retry them.
-- **Rejected token.** `502 provider_unauthorized` plus an ERROR log: replace
-  `POINTY_RELAY_RESALA_API_TOKEN`.
-- **Metrics.** `/v1/status` and `/v1/metrics` count sends by outcome
-  (`sms_sends_by_outcome`) and applied delivery reports
-  (`sms_deliveries_by_outcome`). Per-shop numbers live in the ledger
-  (`pointy-relay sms usage`), not in metric labels.
-
-## Card App eSIMs (Airalo, eSIM Access)
-
-The eSIM shelf of «دفتر كروت», from Airalo's Partner API. Routes:
-
-```
-GET  /v1/customers/esim/destinations         where eSIMs are sold, with a "from" price (public)
-GET  /v1/customers/esim/destinations/{key}   a destination's plans (public)
-POST /v1/customers/esim/device               {model}: does this phone take eSIMs? (public)
-GET  /v1/customers/esims[?order=]            the customer's eSIMs (Bearer)
-GET  /v1/customers/esims/{iccid}             one eSIM: how to install it, what is left (Bearer)
-PUT  /v1/customers/esims/{iccid}             {label}: who it is for (Bearer)
-GET  /v1/customers/esims/{iccid}/topups      what it can be topped up with (Bearer)
-HEAD|POST /v1/customers/esim/webhook         Airalo's low-data and credit alerts (signed)
-POST /v1/customers/esim/webhook/access/{token}  eSIM Access's events (secret in the address)
-```
-
-The device check answers from the relay's own list first
-(`internal/esimdevices`: Apple's hardware identifiers and about a thousand
-Android model codes, with a yes or a no each) and asks Airalo only for a model
-that list does not know; `source` in the answer is `relay` or `airalo`. To add
-new phones, see `internal/esimdevices/gen/README.md`.
-
-- **Buying** is `POST /v1/customers/orders` with item `esim:<package>` or
-  `esim-topup:<iccid>:<package>`: the same payment, credit, fee, refund and
-  reconciler as a card. The purchase is an ordinary voucher purchase with supplier
-  `airalo`, so it reaches the books the same way.
-- **No duplicates.** The purchase is claimed once per order, an order is never
-  resent, and an unanswered one is looked up by its reference (the purchase id, in
-  Airalo's order description) before anything else happens.
-- **What installs an eSIM is not stored.** Like a card's code it is read from
-  Airalo on demand; `relay_customer_esims` holds whose it is, the plan and the usage.
-- **The catalog** syncs hourly into `relay_esim_catalog`, shared by every node. An
-  empty answer keeps what is stored.
-- **Prices** are `RRP × dollar rate × POINTY_RELAY_AIRALO_RRP_PERCENT`, never under
-  the card margin on the net cost. No dollar rate closes the shelf.
-- **Alerts** at 75%, 90%, 3 days and 1 day are pushed to the buyer once per level
-  and package (a top-up starts them over), opening the eSIM's page. Credit alerts go
-  to the operator's alert channel.
-- **A second supplier, eSIM Access** (`POINTY_RELAY_ESIMACCESS_ACCESS_CODE`). The app
-  sees one shelf. A country both suppliers sell is one destination, and a plan both
-  sell in the same size is listed once, from whoever charges the company less; plan
-  ids of eSIM Access start with `ea.`. Each eSIM row records its supplier, and its
-  install details, usage, top-ups and alerts are read from that supplier.
-  - **Prices** of eSIM Access plans are the *suggested retail price* set in eSIM
-    Access's dashboard (a percentage of the cost) × the dollar rate, rounded up to
-    `POINTY_RELAY_ESIM_PRICE_STEP`, never under the card margin on the real cost. So
-    the markup is tuned in their dashboard and the dinar price follows the dollar.
-  - **Orders** carry the catalog's price; eSIM Access refuses one whose package costs
-    something else by then, and the customer is refunded. The eSIM is made after the
-    order answers (up to ~30 s): the purchase waits briefly, then stays open for the
-    reconciler, which reads the order again. The purchase id is the order's
-    `transactionId`, which is how a lost answer is found.
-  - **Alerts.** eSIM Access does not sign webhooks. The address ends in a secret, and
-    a delivery only says which eSIM to read: the relay reads the usage from the API
-    and pushes 75%, 90%, used up, 3 days and 1 day, once each per package.
-  - **Not sold:** day passes, plans under 1 GB, countries with no Arabic name in
-    `vouchers.CountryName`, and regions with no name in `esimAccessRegions`.
-  - **Beside a Sandbox Airalo** the shelf opens to everyone with eSIM Access plans
-    only; the review account then buys simulated eSIMs, as against any live supplier.
-  - **The review account on a live relay** walks the whole flow for show: a simulated
-    eSIM showing the plan bought, test top-ups that add their data, and nothing asked
-    of a supplier. An eSIM it bought in Airalo's Sandbox is treated the same once the
-    relay is live (`esimAsHeld`), since the live account does not know it.
-  - eSIM Access reuses ICCIDs: an eSIM is asked for by its `esimTranNo`
-    (`supplier_ref`), and a reissued ICCID moves the ended eSIM's row aside.
-- **Local runs:** `make relay-airalo-fake` serves a fake Partner API on :8097 (with
-  Airalo's documented sandbox error packages); point `POINTY_RELAY_AIRALO_URL` at it.
-- **Go-live:** [`cards/ESIM_GO_LIVE.md`](../cards/ESIM_GO_LIVE.md).
-
-## Card App Customers («دفتر كروت» phone sign-in)
-
-The company's own card app (`DAFTAR_CARDS_APP_PLAN.md`) signs people in with
-their Libyan mobile number. The relay texts a 6-digit code through the same
-Resala account that sends the shops' messages. The company pays for these
-codes; no shop balance is touched. These routes take no installation token.
-
-### API
-
-- `POST /v1/customers/auth/otp` sends a code.
-  - Body: `{phone}`, in any spelling `NormalizeLibyanMobile` reads.
-  - `200`: `{phone, phone_masked, code_length, expires_at, resend_at}`.
-  - `429 too_soon` (30 s between codes) and `429 daily_limit` (6 codes per
-    number per Libyan day) both carry `retry_at` and `Retry-After`.
-  - `429 rate_limited`: the caller's address asked too often.
-  - `502 send_failed`: Resala refused or could not be reached. The send is
-    given back, so the customer may retry at once.
-- `POST /v1/customers/auth/verify` signs in.
-  - Body: `{phone, code, device: {id, name, platform}}`. Arabic-Indic digits
-    and direction marks in the code are fine.
-  - `200`: `{access_token, access_expires_at, refresh_token,
-    refresh_expires_at, session_id, customer, created}`.
-  - `400 wrong_code` carries `attempts_left`. `400 code_expired`.
-    `429 too_many_attempts`: 5 wrong guesses spend the code.
-- `POST /v1/customers/auth/refresh` rotates the tokens.
-  - Body: `{refresh_token}`. Answers a new pair.
-  - Retrying with the previous refresh token inside one minute rotates again,
-    for a client that lost the answer.
-  - The previous token after that minute is treated as a stolen copy: the
-    session ends (`401 invalid_refresh`).
-- These routes need `Authorization: Bearer <access_token>`:
-  - `POST /v1/customers/auth/logout` signs out this device.
-  - `GET /v1/customers/me` returns the customer.
-  - `DELETE /v1/customers/me` deletes the account, which the App Store
-    requires. The phone and every session are forgotten. The id stays for the
-    orders that name it.
-  - `GET /v1/customers/me/sessions` lists the devices.
-  - `DELETE /v1/customers/me/sessions` signs out every other device.
-  - `DELETE /v1/customers/me/sessions/{id}` signs out one device.
-  - An expired access token answers `401 token_expired`. The app refreshes and
-    retries.
-
-Stored data and limits:
-
-- Nothing is stored raw. A code is kept as the hash of phone + code, and a
-  session as the hashes of its tokens.
-- Access tokens (`pca1.`) last an hour.
-- A session lasts 90 days without use, and each refresh renews it.
-- A customer keeps 10 devices; the least recently seen is signed out.
-- The per-number caps are in the database (`relay_customer_otps`, migration
-  33), so they hold across nodes and restarts. The per-address limits use the
-  shared rate limiter and fail open.
-
 ### Message template
 
 Register one template in Resala and put its id in
-`POINTY_RELAY_CUSTOMER_OTP_TEMPLATE`. `$1` is the code. `$2` is the Android app's
-SMS Retriever hash, sent only when `POINTY_RELAY_CUSTOMER_ANDROID_APP_HASH` is
-set. The last line is iOS's domain-bound autofill format, so it is literal text
-naming the app's associated domain:
+`POINTY_RELAY_CUSTOMER_OTP_TEMPLATE`. The relay sends the code as both `$1` and
+`$2`: Resala takes each variable once, and the code is needed twice. `$1` is
+the code in the sentence. `$2` is the code on the last line, iOS's
+domain-bound autofill format, which names the app's associated domain
+(`webcredentials:cards.dftr.ly`) and must stay the message's last line. `$3` is
+the Android app's SMS Retriever hash, sent only when
+`POINTY_RELAY_CUSTOMER_ANDROID_APP_HASH` is set.
 
 ```text
 رمز الدخول إلى دفتر كروت: $1
 لا تشاركه مع أحد.
-$2
 
-@cards.dftr.ly #$1
+@cards.dftr.ly #$2
 ```
 
-Use a template without `$2` until the Android app is signed and its hash is
-known.
+That is 74 characters with a code, two SMS parts in Arabic. The one-part form
+(45 characters) drops the warning:
+
+```text
+رمز دفتر كروت: $1
+
+@cards.dftr.ly #$2
+```
 
 ### Configuration
 
@@ -1688,7 +1437,7 @@ Resala token are both set. A malformed value stops the relay at startup.
 - `POINTY_RELAY_CUSTOMER_ANDROID_APP_HASH` — the 11-character SMS Retriever hash.
 - `POINTY_RELAY_CUSTOMER_OTP_TTL` (`5m`), `_OTP_RESEND_AFTER` (`30s`),
   `_OTP_DAILY_LIMIT` (`6`), `_OTP_MAX_ATTEMPTS` (`5`).
-- `POINTY_RELAY_CUSTOMER_ACCESS_TTL` (`1h`), `_SESSION_TTL` (`2160h`, 90 days).
+- `POINTY_RELAY_CUSTOMER_ACCESS_TTL` (`1h`), `_SESSION_TTL` (`8760h`, a year without opening the app; each refresh renews it). A refresh whose answer was lost can be retried with the old refresh token until the new pair is first used; after that the old token coming back ends the session.
 - `POINTY_RELAY_CUSTOMER_OTP_RATE_LIMIT` (`10/hour`) and `_VERIFY_RATE_LIMIT`
   (`30/10m`) — per caller address. The address is the last `X-Forwarded-For`
   hop when `POINTY_RELAY_CONSOLE_TRUST_FORWARDED_FOR` is on (default in the

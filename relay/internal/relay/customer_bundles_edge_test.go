@@ -192,7 +192,7 @@ func TestBundleCardThatGoesOutOfStockBeforeTheOrder(t *testing.T) {
 	}
 }
 
-func TestBundleCardThatGoesOutOfStockAfterPaymentRefundsTheWholeOrder(t *testing.T) {
+func TestBundleCardThatGoesOutOfStockBeforeTheCodeIsNeverPaid(t *testing.T) {
 	h := newBundleHarness(t)
 	h.saveGamer()
 	token := h.customer("0911111111")
@@ -200,11 +200,12 @@ func TestBundleCardThatGoesOutOfStockAfterPaymentRefundsTheWholeOrder(t *testing
 	id := orderOf(t, body)["id"].(string)
 	h.setOffer("52", "4.90", false) // gone while the customer typed the code
 	status, body := h.do(http.MethodPost, "/v1/customers/orders/"+id+"/confirm", token, map[string]any{"otp": "111111"})
-	if order := orderOf(t, body); status != http.StatusOK || order["status"] != "refunded" {
+	if order := orderOf(t, body); status != http.StatusConflict || body["code"] != "item_unavailable" || order["status"] != "failed" {
 		t.Fatalf("confirm: %d %v", status, body)
 	}
-	// Nothing was bought: no card is delivered without its partner.
-	if calls := h.supplier.calls(); len(calls) != 0 || h.credit(token) != "9.750" {
+	// The code never reached the wallet, nothing was bought (no card goes
+	// without its partner), and nothing is owed back.
+	if calls := h.supplier.calls(); len(calls) != 0 || h.credit(token) != "0.000" {
 		t.Fatalf("calls %v, credit %s", calls, h.credit(token))
 	}
 }

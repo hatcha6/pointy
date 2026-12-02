@@ -69,7 +69,7 @@ func exerciseCustomerBundleStore(t *testing.T, store interface {
 	if _, err := store.IssueCustomerOTP(ctx, CustomerOTPRequest{Phone: phone, CodeHash: CustomerOTPCodeHash(phone, "246810"), TTL: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	customer, _, err := store.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "246810"), 5)
+	customer, _, err := store.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "246810"), "", 5)
 	if err != nil {
 		t.Fatal(err)
 	}

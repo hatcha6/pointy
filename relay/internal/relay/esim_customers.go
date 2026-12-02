@@ -363,7 +363,8 @@ func (s HTTPServer) handleCustomerESIMTopUps(w http.ResponseWriter, r *http.Requ
 			"item": esimTopUpItemPrefix + esim.ICCID + ":" + plan.ID, "id": plan.ID,
 			"title": plan.Title, "data": plan.Data, "amount_mb": plan.AmountMB, "days": plan.Days,
 			"unlimited": plan.Unlimited, "voice": plan.Voice, "text": plan.Text, "info": plan.Info,
-			"price": control.FormatWalletAmount(price),
+			"price":     control.FormatWalletAmount(price),
+			"available": esim.Simulated || pricing.affordable(plan),
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"plans": rows})

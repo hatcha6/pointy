@@ -5,6 +5,7 @@ import '../../data/api/relay_api.dart';
 import '../../data/models/order.dart';
 import '../../data/repositories/orders_repository.dart';
 import '../../data/vault/card_vault.dart';
+import 'bank_decline.dart';
 import 'moamalat_client.dart';
 
 enum CardPaymentStage {
@@ -44,6 +45,7 @@ class CardPaymentModel extends ChangeNotifier {
     required this.moamalat,
     required this.order,
     this.cards,
+    this.onRefused,
   });
 
   final OrdersRepository orders;
@@ -52,11 +54,19 @@ class CardPaymentModel extends ChangeNotifier {
   /// Where a card is kept when the customer asks; none on the web.
   final CardVault? cards;
 
+  /// Moamalat refused at a step (`open`, `charge`, `verify`): told for the
+  /// record, whatever the form does next. A lost connection is not a
+  /// refusal and is not told.
+  final void Function(String step, MoamalatException error)? onRefused;
+
   /// The order as the relay last told it.
   CardOrder order;
 
   CardPaymentStage stage = CardPaymentStage.opening;
   CardPaymentProblem? problem;
+
+  /// What the bank said, when [problem] is [CardPaymentProblem.declined].
+  BankDecline? decline;
 
   /// The bank's page, while [stage] is [CardPaymentStage.verifying].
   Uri? verificationUrl;
@@ -67,6 +77,15 @@ class CardPaymentModel extends ChangeNotifier {
   MoamalatCheckout? _checkout;
   CardDetails? _card;
 
+  /// A charge was sent and its answer lost (a dropped or timed-out
+  /// connection): the card may have been charged. Until Moamalat says
+  /// otherwise, the next try is sent on the same checkout, whose merchant
+  /// reference Moamalat answers "paid already" for, and leaving does not
+  /// cancel the order. A fresh checkout would carry a new reference (Dafa
+  /// mints one at every read) and charge the card a second time.
+  bool get maybeCharged => _maybeCharged;
+  bool _maybeCharged = false;
+
   /// Keep the card being paid with once it has paid (never before: a card
   /// that fails is not worth keeping).
   bool _save = false;
@@ -74,16 +93,24 @@ class CardPaymentModel extends ChangeNotifier {
 
   Uri get returnUrl => orders.cardReturnUrl;
 
-  /// Opens a fresh checkout. Any trouble here, before the customer has typed
-  /// anything, sends them to Dafa's page: it is the same payment.
+  /// Opens a fresh checkout. Trouble here, before the customer has typed
+  /// anything, sends them to Dafa's page: it is the same payment. Except a
+  /// lost connection: Dafa's page would fail on the same line, so the form
+  /// shows with the problem, and paying opens a checkout first (its link to
+  /// Dafa's page stays).
   Future<void> start() async {
     _set(CardPaymentStage.opening);
+    problem = null;
     final opened = await _open();
     if (_disposed || opened) {
       return;
     }
     if (stage == CardPaymentStage.opening) {
-      _set(CardPaymentStage.fallback);
+      _set(
+        problem == CardPaymentProblem.network
+            ? CardPaymentStage.form
+            : CardPaymentStage.fallback,
+      );
     }
   }
 
@@ -109,15 +136,29 @@ class CardPaymentModel extends ChangeNotifier {
           }
           return true;
         } on MoamalatException catch (error) {
+          if (!error.isNetwork) {
+            onRefused?.call('open', error);
+          }
           // Paid already on an earlier try: the order page will say so.
           if (error.message == MoamalatClient.paidOrder) {
             _set(CardPaymentStage.done);
+          } else if (error.isNetwork) {
+            problem = CardPaymentProblem.network;
           }
           return false;
         }
       case Error(:final exception):
         if (exception is RelayApiException && exception.isNetwork) {
           problem = CardPaymentProblem.network;
+        }
+        // The relay closed the order before handing over the card form (the
+        // card ran out since it was placed): nothing to pay, on Dafa's page
+        // or here. Its page says what happened.
+        if (await orders.endedBy(exception) case final ended?) {
+          if (!_disposed) {
+            order = ended;
+            _set(CardPaymentStage.done);
+          }
         }
         return false;
     }
@@ -128,6 +169,7 @@ class CardPaymentModel extends ChangeNotifier {
       return;
     }
     problem = null;
+    decline = null;
     _card = card;
     _save = save && (cards?.available ?? false);
     _set(CardPaymentStage.charging);
@@ -176,6 +218,8 @@ class CardPaymentModel extends ChangeNotifier {
       }
       switch (step) {
         case ChargeNeedsVerification(:final url):
+          // Asked to verify: nothing was charged on this checkout yet.
+          _maybeCharged = false;
           verificationUrl = url;
           _set(CardPaymentStage.verifying);
         case ChargeDone(:final receipt):
@@ -188,17 +232,35 @@ class CardPaymentModel extends ChangeNotifier {
             );
           }
           _card = null;
+          _maybeCharged = false;
           await _confirm(receipt);
       }
     } on MoamalatException catch (error) {
       if (_disposed) {
         return;
       }
-      if (error.message == MoamalatClient.paidOrder) {
+      if (!error.isNetwork) {
+        onRefused?.call(verification == null ? 'charge' : 'verify', error);
+      }
+      if (error.message == MoamalatClient.paidOrder ||
+          (_maybeCharged && error.message == MoamalatClient.alreadySubmitted)) {
+        // Paid on the try whose answer was lost: the order page reads it
+        // back (Dafa confirms a paid card on its own).
         _card = null;
+        _maybeCharged = false;
         _set(CardPaymentStage.done);
         return;
       }
+      if (error.isNetwork) {
+        _maybeCharged = true;
+        problem = CardPaymentProblem.network;
+        // The same checkout and card stay for the next tap; see
+        // [maybeCharged].
+        _set(CardPaymentStage.form);
+        return;
+      }
+      _maybeCharged = false;
+      decline = BankDecline.of(error.detail);
       _failed(switch (error.message) {
         -1 => CardPaymentProblem.network,
         MoamalatClient.invalidExpiry => CardPaymentProblem.expiry,

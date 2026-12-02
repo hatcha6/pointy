@@ -305,7 +305,26 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get errItemUnavailable => 'This card is unavailable right now.';
+  String get errItemUnavailable =>
+      'This card is unavailable right now. Nothing was charged. Try another amount or come back later.';
+
+  @override
+  String get itemUnavailableAction => 'Unavailable right now';
+
+  @override
+  String get errMethodUnavailable =>
+      'This payment method is off right now. Choose another one.';
+
+  @override
+  String get errPayerRejected =>
+      'The payment provider didn\'t accept this account. Check the number or choose another method. Nothing was charged.';
+
+  @override
+  String get unavailableTitle => 'This card is unavailable right now';
+
+  @override
+  String get unavailableBody =>
+      'The card ran out before payment, so nothing was charged. Try another amount or come back later.';
 
   @override
   String get errPaymentFailed =>
@@ -457,6 +476,13 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get codesPendingBody =>
       'The card is paid for and saved. Its secret code will appear here in a moment.';
+
+  @override
+  String get codesLateBody =>
+      'The card is paid for and saved, but its code is late from the supplier. It will show in My cards as soon as it arrives.';
+
+  @override
+  String get offersLoadFailedTitle => 'Couldn\'t load the offers';
 
   @override
   String get filterUnused => 'Unused';
@@ -746,6 +772,50 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get cardErrDeclined =>
       'Your bank declined the payment. Check the card details and balance, or try another card.';
+
+  @override
+  String get cardDeclinedNotHonoured =>
+      'Your bank declined without giving a reason, most often because the card is not enabled for online payments. Ask your bank to enable it, or try another card.';
+
+  @override
+  String get cardDeclinedFunds =>
+      'The balance on your card is not enough for this payment. Top it up or try another card.';
+
+  @override
+  String get cardDeclinedExpiredCard =>
+      'This card has expired. Use another card.';
+
+  @override
+  String get cardDeclinedInvalidCard =>
+      'Your bank did not recognise this card. Check its number and try again.';
+
+  @override
+  String get cardDeclinedNotEnabledOnline =>
+      'Your card is not activated for online purchases. Turn it on in your bank\'s app, by calling it or at a branch, then try again. Nothing was charged.';
+
+  @override
+  String get cardDeclinedNotPermitted =>
+      'Your bank does not allow online payments with this card. Ask it to enable them, or try another card.';
+
+  @override
+  String get cardDeclinedRestricted =>
+      'This card is restricted by your bank. Contact it, or try another card.';
+
+  @override
+  String get cardDeclinedOverLimit =>
+      'This payment is over your card\'s limit. Contact your bank, or try another card.';
+
+  @override
+  String get cardDeclinedBankUnavailable =>
+      'Your bank\'s system is not answering right now, and nothing was charged. Try again shortly.';
+
+  @override
+  String get cardDeclinedBlocked =>
+      'This card cannot be used to pay. Contact your bank.';
+
+  @override
+  String get cardDeclinedAuthentication =>
+      'Your bank\'s check did not succeed, and nothing was charged. Try again and enter the code your bank sends you.';
 
   @override
   String get cardErrExpiry => 'The card expiry date is not right.';
@@ -1124,6 +1194,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pasteAction => 'Paste';
+
+  @override
+  String get pasteCode => 'Paste code';
+
+  @override
+  String get pasteNoCode =>
+      'No code on the clipboard. Copy the message or the code, then try again.';
 
   @override
   String get pasteFailed =>

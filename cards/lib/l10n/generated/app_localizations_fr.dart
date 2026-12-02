@@ -310,7 +310,25 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get errItemUnavailable =>
-      'Cette carte est indisponible pour le moment.';
+      'Cette carte est indisponible pour le moment. Rien n\'a été débité. Essayez un autre montant ou revenez plus tard.';
+
+  @override
+  String get itemUnavailableAction => 'Indisponible pour le moment';
+
+  @override
+  String get errMethodUnavailable =>
+      'Ce moyen de paiement est désactivé pour le moment. Choisissez-en un autre.';
+
+  @override
+  String get errPayerRejected =>
+      'Le prestataire de paiement n\'a pas accepté ce compte. Vérifiez le numéro ou choisissez un autre moyen. Rien n\'a été débité.';
+
+  @override
+  String get unavailableTitle => 'Carte indisponible pour le moment';
+
+  @override
+  String get unavailableBody =>
+      'La carte s\'est épuisée avant le paiement : rien n\'a été débité. Essayez un autre montant ou revenez plus tard.';
 
   @override
   String get errPaymentFailed =>
@@ -465,6 +483,13 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get codesPendingBody =>
       'La carte est payée et enregistrée. Son code secret apparaîtra ici dans un instant.';
+
+  @override
+  String get codesLateBody =>
+      'La carte est payée et enregistrée, mais son code tarde chez le fournisseur. Il apparaîtra dans Mes cartes dès son arrivée.';
+
+  @override
+  String get offersLoadFailedTitle => 'Impossible de charger les offres';
 
   @override
   String get filterUnused => 'Non utilisées';
@@ -757,6 +782,50 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get cardErrDeclined =>
       'Votre banque a refusé le paiement. Vérifiez la carte et son solde, ou essayez une autre carte.';
+
+  @override
+  String get cardDeclinedNotHonoured =>
+      'Votre banque a refusé sans donner de raison, le plus souvent parce que la carte n’est pas activée pour les paiements en ligne. Demandez-lui de l’activer, ou essayez une autre carte.';
+
+  @override
+  String get cardDeclinedFunds =>
+      'Le solde de votre carte ne suffit pas pour ce paiement. Rechargez-la ou essayez une autre carte.';
+
+  @override
+  String get cardDeclinedExpiredCard =>
+      'Cette carte a expiré. Utilisez une autre carte.';
+
+  @override
+  String get cardDeclinedInvalidCard =>
+      'Votre banque ne reconnaît pas cette carte. Vérifiez son numéro et réessayez.';
+
+  @override
+  String get cardDeclinedNotEnabledOnline =>
+      'Votre carte n’est pas activée pour les achats en ligne. Activez-la dans l’application de votre banque, par téléphone ou en agence, puis réessayez. Rien n’a été débité.';
+
+  @override
+  String get cardDeclinedNotPermitted =>
+      'Votre banque n’autorise pas les paiements en ligne avec cette carte. Demandez-lui de les activer, ou essayez une autre carte.';
+
+  @override
+  String get cardDeclinedRestricted =>
+      'Cette carte est restreinte par votre banque. Contactez-la, ou essayez une autre carte.';
+
+  @override
+  String get cardDeclinedOverLimit =>
+      'Ce paiement dépasse le plafond de votre carte. Contactez votre banque, ou essayez une autre carte.';
+
+  @override
+  String get cardDeclinedBankUnavailable =>
+      'Le système de votre banque ne répond pas pour le moment, rien n’a été débité. Réessayez dans un instant.';
+
+  @override
+  String get cardDeclinedBlocked =>
+      'Cette carte ne peut pas servir à payer. Contactez votre banque.';
+
+  @override
+  String get cardDeclinedAuthentication =>
+      'La vérification de votre banque a échoué, rien n’a été débité. Réessayez et saisissez le code envoyé par votre banque.';
 
   @override
   String get cardErrExpiry => 'La date d’expiration n’est pas correcte.';
@@ -1138,6 +1207,13 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get pasteAction => 'Coller';
+
+  @override
+  String get pasteCode => 'Coller le code';
+
+  @override
+  String get pasteNoCode =>
+      'Aucun code dans le presse-papiers. Copiez le message ou le code, puis réessayez.';
 
   @override
   String get pasteFailed =>

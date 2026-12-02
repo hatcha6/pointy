@@ -104,6 +104,19 @@ Rules, in addition to the film rules above:
   is on screen at once, never about anyone's software being bad. Keep it that
   way; half your future customers are somebody's customer today.
 
+## «دفتر كروت» Facebook campaign (December 2026)
+
+Five ads at 4:5 and 9:16 plus a 24-second purchase film, built in `src/cards/`.
+The ads use the cards app's real store screenshots; the film (`src/cards/film/`)
+rebuilds the app's screens and pays with MobiCash, never store credit. Copy, codes and budget are in
+[`CARDS_FACEBOOK_DEC2026.md`](CARDS_FACEBOOK_DEC2026.md).
+
+```bash
+node render-cards.mjs          # everything → out/cards/
+node render-cards.mjs stills   # the ten PNGs only
+node render-cards.mjs reels    # the film, both sizes
+```
+
 ## Profile and covers
 
 Everything needed to stand a دفتر page up, rendered from the same tokens as the

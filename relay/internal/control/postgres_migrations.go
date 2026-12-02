@@ -1625,6 +1625,33 @@ ALTER TABLE relay_customer_orders ADD COLUMN IF NOT EXISTS bundle jsonb;
 ALTER TABLE relay_customer_orders ADD COLUMN IF NOT EXISTS refunded numeric(14, 3) NOT NULL DEFAULT 0;
 `,
 	},
+	{
+		version: 54,
+		name:    "customer session rotation confirmed",
+		sql: `
+-- When a rotated token pair was first used (control/customers.go). Until then
+-- the refresh token it replaced still rotates, so a device whose refresh
+-- answer was lost on a weak network is not signed out as a thief. Expand
+-- only: a relay from before never reads it. Rotations made before this
+-- column existed count as confirmed, so they keep the old rule.
+ALTER TABLE relay_customer_sessions ADD COLUMN IF NOT EXISTS rotation_confirmed_at timestamptz;
+UPDATE relay_customer_sessions SET rotation_confirmed_at = now()
+	WHERE previous_refresh_hash <> '' AND rotation_confirmed_at IS NULL;
+`,
+	},
+	{
+		version: 55,
+		name:    "customer otp replay",
+		sql: `
+-- The code a phone last spent, by which device and when: the same device
+-- sending it again within two minutes (its first answer lost on a weak line)
+-- is signed in again (control/customers.go, CustomerOTPReplayWindow). Expand
+-- only: a relay from before neither reads nor writes these.
+ALTER TABLE relay_customer_otps ADD COLUMN IF NOT EXISTS used_hash text NOT NULL DEFAULT '';
+ALTER TABLE relay_customer_otps ADD COLUMN IF NOT EXISTS used_device text NOT NULL DEFAULT '';
+ALTER TABLE relay_customer_otps ADD COLUMN IF NOT EXISTS used_at timestamptz;
+`,
+	},
 }
 
 // migrationsAdvisoryLockKey serializes concurrent migrators (e.g. autoscaled

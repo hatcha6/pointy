@@ -292,7 +292,9 @@ class CardsCupertinoPageTransitionsBuilder extends PageTransitionsBuilder {
     kIsWeb
         ? TransitionSnapshot(
             animation: animation,
-            secondary: secondaryAnimation,
+            // The route's own: under a page that holds this one still, the
+            // one handed here stands still too (see `ContainerPageRoute`).
+            secondary: route.secondaryAnimation ?? secondaryAnimation,
             child: child,
           )
         : child,
@@ -395,7 +397,9 @@ class _PageTransitionState<T> extends State<_PageTransition<T>> {
       child: kIsWeb
           ? TransitionSnapshot(
               animation: widget.animation,
-              secondary: widget.secondaryAnimation,
+              // The route's own (see [CardsCupertinoPageTransitionsBuilder]).
+              secondary:
+                  widget.route.secondaryAnimation ?? widget.secondaryAnimation,
               child: widget.child,
             )
           : widget.child,

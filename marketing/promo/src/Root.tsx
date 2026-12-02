@@ -24,6 +24,9 @@ import {AiCapabilitiesPoster} from './posters/AiCapabilities';
 import {KioskPoster} from './posters/Kiosk';
 import {CamerasPoster} from './posters/Cameras';
 import {CameraInvoicePoster} from './posters/CameraInvoice';
+import {EsimAd, GamesAd, GiftAd, RefundAd, SpeedAd} from './cards/ads';
+import {FORMAT as CARDS_FORMAT} from './cards/kit';
+import {CardsFilm, FILM_FPS, FILM_FRAMES} from './cards/film/Film';
 import {AVATAR, COVER_FB, COVER_YT} from './brand/kit';
 import {Avatar} from './brand/Avatar';
 import {CoverFacebook, CoverYouTube} from './brand/Covers';
@@ -93,5 +96,19 @@ export const RemotionRoot: React.FC = () => (
     <Composition id="HighlightSetup" component={HighlightSetup} {...square} />
     <Composition id="HighlightCustomers" component={HighlightCustomers} {...square} />
     <Composition id="HighlightContact" component={HighlightContact} {...square} />
+
+    {/* «دفتر كروت» Facebook campaign, December 2026 — render with render-cards.mjs. */}
+    <Composition id="CardsSpeedFeed" component={SpeedAd} {...one} width={CARDS_FORMAT.feed.w} height={CARDS_FORMAT.feed.h} defaultProps={{format: 'feed' as const}} />
+    <Composition id="CardsSpeedStory" component={SpeedAd} {...one} width={CARDS_FORMAT.story.w} height={CARDS_FORMAT.story.h} defaultProps={{format: 'story' as const}} />
+    <Composition id="CardsGamesFeed" component={GamesAd} {...one} width={CARDS_FORMAT.feed.w} height={CARDS_FORMAT.feed.h} defaultProps={{format: 'feed' as const}} />
+    <Composition id="CardsGamesStory" component={GamesAd} {...one} width={CARDS_FORMAT.story.w} height={CARDS_FORMAT.story.h} defaultProps={{format: 'story' as const}} />
+    <Composition id="CardsGiftFeed" component={GiftAd} {...one} width={CARDS_FORMAT.feed.w} height={CARDS_FORMAT.feed.h} defaultProps={{format: 'feed' as const}} />
+    <Composition id="CardsGiftStory" component={GiftAd} {...one} width={CARDS_FORMAT.story.w} height={CARDS_FORMAT.story.h} defaultProps={{format: 'story' as const}} />
+    <Composition id="CardsEsimFeed" component={EsimAd} {...one} width={CARDS_FORMAT.feed.w} height={CARDS_FORMAT.feed.h} defaultProps={{format: 'feed' as const}} />
+    <Composition id="CardsEsimStory" component={EsimAd} {...one} width={CARDS_FORMAT.story.w} height={CARDS_FORMAT.story.h} defaultProps={{format: 'story' as const}} />
+    <Composition id="CardsRefundFeed" component={RefundAd} {...one} width={CARDS_FORMAT.feed.w} height={CARDS_FORMAT.feed.h} defaultProps={{format: 'feed' as const}} />
+    <Composition id="CardsRefundStory" component={RefundAd} {...one} width={CARDS_FORMAT.story.w} height={CARDS_FORMAT.story.h} defaultProps={{format: 'story' as const}} />
+    <Composition id="CardsFilmFeed" component={CardsFilm} durationInFrames={FILM_FRAMES} fps={FILM_FPS} width={CARDS_FORMAT.feed.w} height={CARDS_FORMAT.feed.h} defaultProps={{format: 'feed' as const}} />
+    <Composition id="CardsFilmStory" component={CardsFilm} durationInFrames={FILM_FRAMES} fps={FILM_FPS} width={CARDS_FORMAT.story.w} height={CARDS_FORMAT.story.h} defaultProps={{format: 'story' as const}} />
   </>
 );

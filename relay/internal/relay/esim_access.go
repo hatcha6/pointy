@@ -620,7 +620,14 @@ func (s HTTPServer) watchESIMAccessBalance(ctx context.Context) {
 	if s.ESIM.Access == nil {
 		return
 	}
-	balance, err := s.ESIM.Access.Balance(ctx)
+	var balance int64
+	var err error
+	if supplier, ok := s.Vouchers.Suppliers[vouchers.SupplierESIMAccess].(*vouchers.ESIMAccessSupplier); ok {
+		// Remembered too: it decides which plans the shelf sells.
+		balance, err = supplier.ReadBalance(ctx)
+	} else {
+		balance, err = s.ESIM.Access.Balance(ctx)
+	}
 	if err != nil {
 		s.logger().Warn("reading eSIM Access's balance failed", "error", err)
 		return

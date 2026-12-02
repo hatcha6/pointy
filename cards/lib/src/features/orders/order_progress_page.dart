@@ -286,7 +286,12 @@ class _OrderProgressPageState extends State<OrderProgressPage>
       _lastOutcome = outcome;
       // The order ended without a card: feel it once, gently. The money is
       // safe, so it is a warning, never an error.
-      if (const {'refunded', 'review', 'unpaid'}.contains(outcome)) {
+      if (const {
+        'refunded',
+        'review',
+        'unpaid',
+        'unavailable',
+      }.contains(outcome)) {
         Haptics.warning();
       }
     }
@@ -415,6 +420,8 @@ class _OrderProgressPageState extends State<OrderProgressPage>
       onRoute: (route) => _paymentRoute = route,
       onLoadFailed: (reason) =>
           analytics.paymentPageLoadFailed(widget.watcher.order, reason),
+      onNote: (note) =>
+          analytics.paymentPageNote(widget.watcher.order, note.kind, note.text),
     );
     _paymentRoute = null;
     analytics.paymentPageClosed(
@@ -459,6 +466,7 @@ class _OrderProgressPageState extends State<OrderProgressPage>
     OrderStatus.delivered => 'preparing',
     OrderStatus.refunded => 'refunded',
     _ when order.errorCode == 'payment_mismatch' => 'review',
+    _ when order.errorCode == 'item_unavailable' => 'unavailable',
     _ => 'unpaid',
   };
 
@@ -582,6 +590,16 @@ class _OrderProgressPageState extends State<OrderProgressPage>
         body: l10n.paymentReviewBody,
         secondaryLabel: l10n.backToShop,
         onSecondary: _backToShop,
+      ),
+      // Closed before any money moved: the card ran out at the supplier.
+      // Trying again would meet the same answer.
+      'unavailable' => OrderOutcomePanel(
+        brand: widget.brand,
+        icon: Icons.remove_shopping_cart_rounded,
+        title: l10n.unavailableTitle,
+        body: l10n.unavailableBody,
+        primaryLabel: l10n.backToShop,
+        onPrimary: _backToShop,
       ),
       _ => OrderOutcomePanel(
         brand: widget.brand,

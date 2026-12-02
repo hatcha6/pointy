@@ -401,17 +401,22 @@ class RunnerGameState extends State<RunnerGame>
                       onPointerDown: _down,
                       onPointerUp: (_) => _world.release(),
                       onPointerCancel: (_) => _world.release(),
+                      // Painted every frame: kept apart from the order page
+                      // around it, which would otherwise repaint with it.
                       child: ListenableBuilder(
                         listenable: widget.records,
-                        builder: (context, _) => CustomPaint(
-                          painter: RunnerPainter(
-                            world: _world,
-                            sprites: sprites,
-                            character: widget.records.character,
-                            mirrored: mirrored,
-                            calm: calm,
-                            introClock: _introClock,
-                            repaint: _repaint,
+                        builder: (context, _) => RepaintBoundary(
+                          child: CustomPaint(
+                            willChange: true,
+                            painter: RunnerPainter(
+                              world: _world,
+                              sprites: sprites,
+                              character: widget.records.character,
+                              mirrored: mirrored,
+                              calm: calm,
+                              introClock: _introClock,
+                              repaint: _repaint,
+                            ),
                           ),
                         ),
                       ),

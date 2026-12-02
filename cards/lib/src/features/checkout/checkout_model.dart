@@ -87,6 +87,11 @@ class CheckoutModel extends ChangeNotifier {
   Object? error;
   CardOrder? order;
 
+  /// The relay refused the card itself (out of stock at the supplier, or the
+  /// company's balance there too low): paying again cannot help, so the
+  /// sheet stops offering it, and the shelf is read again.
+  bool unavailable = false;
+
   /// One key per attempt: a retried tap replays the same order, never a
   /// second one. A closed attempt gets a new key.
   String _key;
@@ -351,27 +356,38 @@ class CheckoutModel extends ChangeNotifier {
     return placing = _pay(from).whenComplete(() => placing = null);
   }
 
+  Future<Result<CardOrder>> _place(PayerDetails? from) => orders.place(
+    OrderRequest(
+      itemKey: item.key,
+      quantity: quantity,
+      unitPrice: unitPrice,
+      quote: quote?.token ?? '',
+      idempotencyKey: _key,
+      useCredit: useCredit && credit.isPositive,
+      method: creditCovers ? '' : method?.key ?? '',
+      payerIdentifier: from?.payer ?? '',
+      birthYear: from?.birthYear ?? '',
+      account: account?.values ?? orderAccount,
+      offerId: offer?.id ?? '',
+      bundleItems: bundleItems,
+    ),
+  );
+
   Future<CardOrder?> _pay(PayerDetails? from) async {
     busy = true;
     error = null;
     priceMovedTo = null;
     _notify();
-    final result = await orders.place(
-      OrderRequest(
-        itemKey: item.key,
-        quantity: quantity,
-        unitPrice: unitPrice,
-        quote: quote?.token ?? '',
-        idempotencyKey: _key,
-        useCredit: useCredit && credit.isPositive,
-        method: creditCovers ? '' : method?.key ?? '',
-        payerIdentifier: from?.payer ?? '',
-        birthYear: from?.birthYear ?? '',
-        account: account?.values ?? orderAccount,
-        offerId: offer?.id ?? '',
-        bundleItems: bundleItems,
-      ),
-    );
+    var result = await _place(from);
+    if (result case Error(
+      exception: RelayApiException(code: 'idempotency_key_reused'),
+    )) {
+      // The key went with an order whose answer was lost, and the customer
+      // has since changed it (another quantity, another account): this one
+      // is a new order of its own.
+      _key = _newKey();
+      result = await _place(from);
+    }
     busy = false;
     switch (result) {
       case Ok(:final value):
@@ -397,7 +413,9 @@ class CheckoutModel extends ChangeNotifier {
         }
       case Error(:final exception):
         error = exception;
-        _key = _newKey();
+        if (!_mayHavePlaced(exception)) {
+          _key = _newKey();
+        }
         if (exception is RelayApiException &&
             exception.code == 'price_changed') {
           // The refusal carries the new price and a quote for it: the next
@@ -417,6 +435,11 @@ class CheckoutModel extends ChangeNotifier {
           // Told by the error, not twice.
           priceMovedTo = null;
         }
+        _refusedCard(exception);
+        if (exception is RelayApiException &&
+            exception.code == 'method_unavailable') {
+          _dropMethod();
+        }
         if (exception is RelayApiException &&
             exception.code == 'offer_unavailable') {
           // Used up or ended since it was read: read them again, so the
@@ -434,6 +457,15 @@ class CheckoutModel extends ChangeNotifier {
     return order;
   }
 
+  /// The answer was lost on its way (a dropped or timed-out connection, a
+  /// relay busy mid-request): the order may well have been placed. The next
+  /// tap sends the same key, which the relay answers with that order, where
+  /// a new key would place a second one (and spend the credit twice).
+  static bool _mayHavePlaced(Exception exception) =>
+      exception is! RelayApiException ||
+      exception.isNetwork ||
+      exception.status >= 500;
+
   /// The wallet's code for an order paid by a mobile wallet.
   Future<CardOrder?> confirm(String otp) async {
     final current = order;
@@ -444,15 +476,56 @@ class CheckoutModel extends ChangeNotifier {
     error = null;
     _notify();
     final result = await orders.confirm(current.id, otp);
-    busy = false;
     switch (result) {
       case Ok(:final value):
         order = value;
       case Error(:final exception):
         error = exception;
+        _refusedCard(exception);
+        // An order the refusal ended (the card ran out before the code was
+        // sent, too many wrong codes) is over: the sheet hands it on, where
+        // its page says what happened, rather than asking for the code again.
+        if (await orders.endedBy(exception) case final ended?) {
+          order = ended;
+          _key = _newKey();
+        }
     }
+    busy = false;
     _notify();
     return order;
+  }
+
+  /// Takes a refusal of the card itself to heart: see [unavailable].
+  void _refusedCard(Exception exception) {
+    if (exception is RelayApiException &&
+        exception.code == 'item_unavailable' &&
+        !unavailable) {
+      unavailable = true;
+      orders.shelfStale.value++;
+    }
+  }
+
+  /// The gateway turned the chosen way to pay off: it leaves this sheet's
+  /// choices, and the next one offered is taken.
+  void _dropMethod() {
+    orders.forgetCheckoutOptions();
+    final current = options;
+    final refused = method;
+    if (current == null || refused == null) {
+      return;
+    }
+    final left = [
+      for (final m in current.methods)
+        if (m.key != refused.key) m,
+    ];
+    options = CheckoutOptions(
+      methods: left,
+      feePercent: current.feePercent,
+      maxQuantity: current.maxQuantity,
+      testMode: current.testMode,
+    );
+    method = left.firstOrNull;
+    payerChoice = null;
   }
 
   Future<void> cancel() async {

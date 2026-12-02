@@ -108,6 +108,32 @@ extension CardsEvents on Analytics {
     {'order_id': order.id, 'reason': reason},
   );
 
+  /// What Dafa's card page showed or did ([DafaPageNote.kind]): the app
+  /// opening Moamalat's form for the payer, the page's status line, an error
+  /// Moamalat gave it, or an alert. The page is masked in session replays,
+  /// so this is how a payment that stops there can be told apart.
+  void paymentPageNote(CardOrder order, String kind, String text) =>
+      capture('payment_page_note', {
+        'order_id': order.id,
+        'kind': kind,
+        if (text.isNotEmpty) 'text': _masked(text),
+      });
+
+  /// Moamalat refused the app's own card form at [step] (`open` the
+  /// checkout, `charge` the card, `verify` after the bank's page), with its
+  /// `message` code and the bank's text. Never the card itself.
+  void cardChargeRefused(
+    CardOrder order, {
+    required String step,
+    required int code,
+    required String detail,
+  }) => capture('card_charge_refused', {
+    'order_id': order.id,
+    'step': step,
+    'code': code,
+    if (detail.isNotEmpty) 'detail': _masked(detail),
+  });
+
   /// Dafa's card page closed: `returned` (its «المتابعة»), `settled` (the
   /// relay heard first) or `closed` (the payer closed it). `status` is the
   /// order as the app knew it then: a `settled` page may have ended unpaid.

@@ -545,6 +545,8 @@ func (s HTTPServer) handleCustomerAdminUpdateOffer(w http.ResponseWriter, r *htt
 		EndsAt      optionalTimeJSON `json:"ends_at"`
 		Active      *bool            `json:"active"`
 		Remind      *bool            `json:"remind"`
+		// Actor is the operator: the console names them on every write.
+		Actor string `json:"actor"`
 	}
 	if !decodeCustomerBody(w, r, &request) {
 		return
@@ -563,6 +565,8 @@ func (s HTTPServer) handleCustomerAdminUpdateOffer(w http.ResponseWriter, r *htt
 		return
 	}
 	s.forgetCustomerSegmentation()
+	s.logger().Info("operator changed an offer", "offer_id", updated.ID, "active", updated.Active,
+		"ends_at", updated.EndsAt, "actor", adminActor(r, request.Actor))
 	writeJSON(w, http.StatusOK, map[string]any{"offer": updated})
 }
 

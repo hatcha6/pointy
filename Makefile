@@ -345,7 +345,7 @@ frontend-web-build: frontend-install ## Build the web app the relay serves on ap
 	cd "$(FRONTEND_DIR)" && ../tools/flutter_web_postbuild.sh
 
 CARDS_DIR ?= cards
-.PHONY: cards-install cards-check cards-run cards-web cards-web-build cards-preview cards-preview-live cards-splash cards-bundle-art cards-bundle-shelf
+.PHONY: cards-install cards-check cards-run cards-web cards-web-build cards-preview cards-preview-live cards-temp-mail-preview cards-splash cards-bundle-art cards-bundle-shelf
 CARDS_WEB_PORT ?= 8090
 CARDS_WEB_APP_PORT ?= 8093
 
@@ -368,6 +368,9 @@ cards-web-build: cards-install ## Build the web app for cards.dftr.ly (cards/bui
 
 cards-preview: cards-install ## Run the card app's preview harness (?screen=board|home|my-cards|account|brand) as a local web server.
 	cd "$(CARDS_DIR)" && $(FLUTTER) run -d web-server --web-hostname $(WEB_HOST) --web-port $(CARDS_WEB_PORT) -t lib/dev/cards_preview.dart
+
+cards-temp-mail-preview: cards-install ## The «بريد مؤقت» concept (dev only, scripted inbox) on :8088 (?screen=board|home|welcome|waiting|inbox|message|expired, &theme=dark).
+	cd "$(CARDS_DIR)" && $(FLUTTER) run -d web-server --web-hostname $(WEB_HOST) --web-port 8088 -t lib/dev/temp_mail_preview.dart
 
 cards-preview-live: cards-install ## The preview harness signed in on a local relay's real shelf (make relay-run + a pushed catalog): every screen, no sign-in, nothing paid.
 	cd "$(CARDS_DIR)" && $(FLUTTER) run -d web-server --web-hostname $(WEB_HOST) --web-port $(CARDS_WEB_PORT) -t lib/dev/cards_preview.dart --dart-define=CARDS_PREVIEW_RELAY=$(or $(CARDS_RELAY_URL),http://127.0.0.1:8091)

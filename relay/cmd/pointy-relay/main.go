@@ -534,7 +534,7 @@ func runServer(args []string) error {
 	)
 	customerSessionTTL := flags.Duration(
 		"customer-session-ttl",
-		envDuration("POINTY_RELAY_CUSTOMER_SESSION_TTL", 90*24*time.Hour),
+		envDuration("POINTY_RELAY_CUSTOMER_SESSION_TTL", relayserver.DefaultCustomerSessionTTL),
 		"how long a customer device stays signed in without opening the app; each refresh renews it",
 	)
 	customerOTPRateLimit := flags.String(
@@ -2015,10 +2015,14 @@ func runServer(args []string) error {
 		}
 		// FazerCards' connection kept open between customers: see
 		// FazerSupplier.KeepWarm.
-		if warm, ok := voucherConfig.Suppliers[vouchers.SupplierFazer].(interface {
-			KeepWarm(context.Context, time.Duration)
-		}); ok {
-			go warm.KeepWarm(ctx, 0)
+		// eSIM Access's balance read the same way: it decides which plans the
+		// shelf sells (ESIMAccessSupplier.KeepWarm).
+		for _, key := range []string{vouchers.SupplierFazer, vouchers.SupplierESIMAccess} {
+			if warm, ok := voucherConfig.Suppliers[key].(interface {
+				KeepWarm(context.Context, time.Duration)
+			}); ok {
+				go warm.KeepWarm(ctx, 0)
+			}
 		}
 		suppliers := make([]string, 0, len(voucherConfig.Suppliers))
 		for key := range voucherConfig.Suppliers {

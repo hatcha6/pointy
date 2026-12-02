@@ -1341,6 +1341,7 @@ CardsDependencies fixtureDependencies({
   CodeVault? codeVault,
   RunnerAudio? runnerAudio,
   List<Map<String, dynamic>> offers = const [],
+  List<Duration>? retryDelays,
 }) {
   final sessions = MemorySessionStore(signedIn ? fixtureSession : null);
   final base = shelfRelay ?? Uri.parse('https://relay.preview');
@@ -1357,6 +1358,7 @@ CardsDependencies fixtureDependencies({
           lookUpTakes: lookUpTakes,
           offers: offers,
         ),
+    retryDelays: retryDelays ?? RelayApi.defaultRetryDelays,
   );
   final auth = AuthRepository(
     api: api,

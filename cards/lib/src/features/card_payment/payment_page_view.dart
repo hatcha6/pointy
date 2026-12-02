@@ -7,8 +7,10 @@ import '../../../l10n/generated/app_localizations.dart';
 import '../../core/analytics/analytics.dart';
 import '../../design/cards_tokens.dart';
 import '../../shared/side_back.dart';
+import 'dafa_page_bridge.dart';
 import 'payment_frame.dart'
     if (dart.library.js_interop) 'payment_frame_web.dart';
+import 'page_load_watchdog.dart';
 import 'three_ds_view.dart';
 import '../../shared/glass_bar.dart';
 
@@ -41,6 +43,7 @@ class PaymentPageView extends StatefulWidget {
     required this.changes,
     required this.settled,
     this.onLoadFailed,
+    this.onNote,
   });
 
   final Uri url;
@@ -51,6 +54,9 @@ class PaymentPageView extends StatefulWidget {
   /// its code when it gives no type).
   final ValueChanged<String>? onLoadFailed;
 
+  /// What Dafa's page showed or did ([DafaPageBridge]), on phones.
+  final ValueChanged<DafaPageNote>? onNote;
+
   /// Shows the page over the app until it closes.
   static Future<PaymentPageResult> open(
     BuildContext context, {
@@ -59,18 +65,19 @@ class PaymentPageView extends StatefulWidget {
     required bool Function() settled,
     ValueChanged<Route<PaymentPageResult>>? onRoute,
     ValueChanged<String>? onLoadFailed,
+    ValueChanged<DafaPageNote>? onNote,
   }) {
     final route = MaterialPageRoute<PaymentPageResult>(
       settings: screenSettings('payment_page'),
       fullscreenDialog: true,
-      // A bank card's details: never in a session replay.
-      builder: (_) => Sensitive(
-        child: PaymentPageView(
-          url: url,
-          changes: changes,
-          settled: settled,
-          onLoadFailed: onLoadFailed,
-        ),
+      // The page's web view decides what replay shows ([RecordedWebView]):
+      // never the card form.
+      builder: (_) => PaymentPageView(
+        url: url,
+        changes: changes,
+        settled: settled,
+        onLoadFailed: onLoadFailed,
+        onNote: onNote,
       ),
     );
     onRoute?.call(route);
@@ -95,6 +102,19 @@ class _PaymentPageViewState extends State<PaymentPageView> {
   bool _failed = false;
   bool _closing = false;
 
+  /// Session replay shows Dafa's own page (the amount, its button, its
+  /// status line), and nothing else: never another page, and never while
+  /// Moamalat's card form is up over it, where the card is typed. A web
+  /// view is recorded as one picture, so the form's fields cannot be hidden
+  /// on their own.
+  bool _onDafaPage = false;
+  bool _formOpen = false;
+
+  /// [_failed] because the page stalled, not because it said it failed: if
+  /// it loads after all, it is shown.
+  bool _stalled = false;
+  late final _watchdog = PageLoadWatchdog(onStalled: _onStalled);
+
   @override
   void initState() {
     super.initState();
@@ -108,6 +128,23 @@ class _PaymentPageViewState extends State<PaymentPageView> {
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.white)
+      ..addJavaScriptChannel(
+        DafaPageBridge.channel,
+        onMessageReceived: (message) {
+          final note = DafaPageBridge.read(message.message);
+          if (note == null || !mounted) {
+            return;
+          }
+          if (note.isForm) {
+            setState(() => _formOpen = note.kind == 'form_open');
+          } else {
+            widget.onNote?.call(note);
+          }
+        },
+      )
+      // A web view shows no alert() by itself: Dafa's page uses one to say
+      // Moamalat's form could not load, and the tap did nothing.
+      ..setOnJavaScriptAlertDialog(_alert)
       ..setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: (request) => _allow(request.url)
@@ -119,9 +156,29 @@ class _PaymentPageViewState extends State<PaymentPageView> {
               _close(PaymentPageResult.returned);
             }
           },
-          onPageStarted: (_) => _setLoading(true),
-          onPageFinished: (_) => _setLoading(false),
+          onPageStarted: (_) {
+            if (_onDafaPage && mounted) {
+              setState(() => _onDafaPage = _formOpen = false);
+            }
+            _watchdog.started();
+            _setLoading(true);
+          },
+          onPageFinished: (url) {
+            _watchdog.finished();
+            final page = Uri.tryParse(url);
+            if (page != null && DafaPageBridge.isDafaPage(page)) {
+              _controller?.runJavaScript(DafaPageBridge.script).ignore();
+              if (mounted) {
+                setState(() => _onDafaPage = true);
+              }
+            }
+            _setLoading(false);
+            if (_stalled && mounted) {
+              setState(() => _failed = _stalled = false);
+            }
+          },
           onWebResourceError: (error) {
+            _watchdog.finished();
             _setLoading(false);
             // Closing stops the page's own navigation, which some web
             // views report as an error: that is not a failed load.
@@ -135,12 +192,45 @@ class _PaymentPageViewState extends State<PaymentPageView> {
         ),
       )
       ..loadRequest(widget.url);
+    _watchdog.started();
   }
 
   @override
   void dispose() {
+    _watchdog.dispose();
     widget.changes.removeListener(_onChange);
     super.dispose();
+  }
+
+  Future<void> _alert(JavaScriptAlertDialogRequest request) async {
+    widget.onNote?.call(DafaPageNote('alert', request.message));
+    if (!mounted || _closing) {
+      return;
+    }
+    final l10n = AppLocalizations.of(context);
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        content: Text(request.message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(l10n.closeAction),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _onStalled() {
+    if (!mounted || _closing || _failed) {
+      return;
+    }
+    setState(() {
+      _loading = false;
+      _failed = _stalled = true;
+    });
+    widget.onLoadFailed?.call('stalled');
   }
 
   void _onChange() {
@@ -196,10 +286,11 @@ class _PaymentPageViewState extends State<PaymentPageView> {
 
   void _retry() {
     setState(() {
-      _failed = false;
+      _failed = _stalled = false;
       _loading = true;
     });
     _controller?.loadRequest(widget.url);
+    _watchdog.started();
   }
 
   @override
@@ -254,7 +345,12 @@ class _PaymentPageViewState extends State<PaymentPageView> {
                   ),
                 )
               else if (controller != null)
-                Positioned.fill(child: WebViewWidget(controller: controller))
+                Positioned.fill(
+                  child: RecordedWebView(
+                    shown: _onDafaPage && !_formOpen,
+                    child: WebViewWidget(controller: controller),
+                  ),
+                )
               else
                 const Center(
                   child: Icon(

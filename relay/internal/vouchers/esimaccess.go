@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"pointy/relay/internal/esimaccess"
@@ -74,6 +75,88 @@ type ESIMAccessSupplier struct {
 	Wait time.Duration
 	// Poll is the pause between reads while waiting. Zero: 1.5 seconds.
 	Poll time.Duration
+
+	mu sync.Mutex
+	// balance is the prepaid balance as last read, less what was bought since;
+	// nil until first read. It decides which plans the shelf can sell and is
+	// the supplier's book in the dollar rate (BalanceReader).
+	balance   *big.Rat
+	balanceAt time.Time
+}
+
+// esimAccessWarmInterval is how often KeepWarm reads the balance.
+const esimAccessWarmInterval = 2 * time.Minute
+
+// NoteBalance records a balance read elsewhere (in Units).
+func (s *ESIMAccessSupplier) NoteBalance(units int64) {
+	amount := new(big.Rat).SetFrac64(units, esimaccess.Units)
+	s.mu.Lock()
+	s.balance, s.balanceAt = amount, time.Now()
+	s.mu.Unlock()
+}
+
+// ReadBalance reads the prepaid balance and records it.
+func (s *ESIMAccessSupplier) ReadBalance(ctx context.Context) (int64, error) {
+	units, err := s.Client.Balance(ctx)
+	if err != nil {
+		return 0, err
+	}
+	s.NoteBalance(units)
+	return units, nil
+}
+
+// KeepWarm reads the balance every so often until ctx ends: a top-up shows on
+// the shelf within minutes, and the connection is open when a customer buys.
+func (s *ESIMAccessSupplier) KeepWarm(ctx context.Context, every time.Duration) {
+	if every <= 0 {
+		every = esimAccessWarmInterval
+	}
+	for {
+		_, _ = s.ReadBalance(ctx)
+		timer := time.NewTimer(every)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+// LastBalance is the prepaid balance as last read, in dollars. See BalanceReader.
+func (s *ESIMAccessSupplier) LastBalance() (*big.Rat, string, time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.balance == nil {
+		return nil, "", time.Time{}, false
+	}
+	return new(big.Rat).Set(s.balance), "USD", s.balanceAt, true
+}
+
+// NoteCreditRefused: eSIM Access refused an order for want of balance. See
+// CreditRefusalNoter.
+func (s *ESIMAccessSupplier) NoteCreditRefused(ctx context.Context) {
+	s.mu.Lock()
+	s.balance, s.balanceAt = new(big.Rat), time.Now()
+	s.mu.Unlock()
+	_, _ = s.ReadBalance(ctx)
+}
+
+// spent takes a placed order's price off the remembered balance until the next
+// read, so two customers a minute apart are not both sold the last dollars.
+func (s *ESIMAccessSupplier) spent(priceUnits int64) {
+	if priceUnits <= 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.balance == nil {
+		return
+	}
+	s.balance = new(big.Rat).Sub(s.balance, new(big.Rat).SetFrac64(priceUnits, esimaccess.Units))
+	if s.balance.Sign() < 0 {
+		s.balance = new(big.Rat)
+	}
 }
 
 func (s *ESIMAccessSupplier) Key() string { return SupplierESIMAccess }
@@ -106,12 +189,14 @@ func (s *ESIMAccessSupplier) Buy(ctx context.Context, ref Ref, quantity int, cli
 		if _, err := s.Client.TopUp(ctx, parsed.tranNo, parsed.iccid, parsed.code, clientRef, parsed.price); err != nil {
 			return Purchase{}, esimAccessFailure(err)
 		}
+		s.spent(parsed.price)
 		return esimAccessTopUpPurchase(parsed, clientRef), nil
 	}
 	orderNo, err := s.Client.Order(ctx, clientRef, parsed.code, parsed.price)
 	if err != nil {
 		return Purchase{}, esimAccessFailure(err)
 	}
+	s.spent(parsed.price)
 	pending := Purchase{OrderID: orderNo, Status: StatusPending, Cost: esimAccessCost(parsed.price), Currency: "USD", Codes: []Code{}}
 	wait, poll := s.wait()
 	deadline := time.Now().Add(wait)

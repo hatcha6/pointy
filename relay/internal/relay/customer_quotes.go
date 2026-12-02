@@ -224,6 +224,8 @@ type customerPricedItem struct {
 	esim     bool
 	// located is the card, for reading the account it is sent to.
 	located vouchers.Located
+	// ranking is the card's suppliers, for judging a bundle's cards together.
+	ranking supplierRanking
 }
 
 type customerRefusal struct {
@@ -254,6 +256,9 @@ func (s HTTPServer) priceCustomerItem(
 				"this eSIM cannot be bought right now", nil}
 		}
 		quote, status, failure := s.quoteESIMOrder(ctx, customer, parsed)
+		if failure == "" && quote.Short && !review {
+			status, failure = http.StatusConflict, "item_unavailable"
+		}
 		if failure != "" {
 			return customerPricedItem{}, &customerRefusal{status, failure, "this eSIM cannot be bought right now", nil}
 		}
@@ -264,7 +269,7 @@ func (s HTTPServer) priceCustomerItem(
 			sandbox: s.ESIM.Sandbox && (quote.Details.Supplier == "" || quote.Details.Supplier == vouchers.SupplierAiralo),
 		}, nil
 	}
-	located, ranking, failure := s.locateCustomerCard(ctx, cards, item, review)
+	located, ranking, failure := s.locateCustomerCard(ctx, cards, item, quantity, review)
 	if failure != "" {
 		status := http.StatusConflict
 		if failure == "unknown_item" {
@@ -285,6 +290,6 @@ func (s HTTPServer) priceCustomerItem(
 	}
 	return customerPricedItem{
 		itemKey: located.Item.Key, brandKey: located.Brand.Key, itemName: located.Name(),
-		category: located.Brand.Category, price: price, located: located,
+		category: located.Brand.Category, price: price, located: located, ranking: ranking,
 	}, nil
 }

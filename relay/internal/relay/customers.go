@@ -167,8 +167,14 @@ func (c CustomerConfig) sessionTTL() time.Duration {
 	if c.SessionTTL > 0 {
 		return c.SessionTTL
 	}
-	return 90 * 24 * time.Hour
+	return DefaultCustomerSessionTTL
 }
+
+// DefaultCustomerSessionTTL is a year without opening the app. Long, and safe
+// to be: the access token still lasts an hour, every refresh rotates the
+// refresh token and a stolen copy coming back ends the session, the customer
+// can sign any device out from the app, and an operator can block the account.
+const DefaultCustomerSessionTTL = 365 * 24 * time.Hour
 
 // isReviewPhone reports whether phone is the configured review account.
 func (c CustomerConfig) isReviewPhone(phone string) bool {
@@ -179,10 +185,11 @@ func (c CustomerConfig) isReviewPhone(phone string) bool {
 	return ok && review == phone
 }
 
-// ResalaCustomerOTPSender texts codes with an approved Resala template. The
-// template's $1 is the code; $2, when AndroidAppHash is set, is the app's SMS
-// Retriever hash, so Android reads the code without the SMS permission. The
-// iOS autofill line ("@<domain> #$1") is literal text in the template.
+// ResalaCustomerOTPSender texts codes with an approved Resala template. $1 is
+// the code in the sentence and $2 the same code again, for the domain-bound
+// autofill line ("@cards.dftr.ly #$2") the template ends with: Resala takes
+// each variable once, so the code cannot be $1 twice. $3, when AndroidAppHash
+// is set, is the app's SMS Retriever hash.
 type ResalaCustomerOTPSender struct {
 	Client         *resala.Client
 	TemplateID     string
@@ -191,7 +198,7 @@ type ResalaCustomerOTPSender struct {
 }
 
 func (r ResalaCustomerOTPSender) SendCustomerOTP(ctx context.Context, phone, code string) error {
-	values := []string{code}
+	values := []string{code, code}
 	if hash := strings.TrimSpace(r.AndroidAppHash); hash != "" {
 		values = append(values, hash)
 	}
@@ -533,7 +540,8 @@ func (s HTTPServer) handleCustomerVerify(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	customer, created, err := store.VerifyCustomerOTP(
-		r.Context(), phone, control.CustomerOTPCodeHash(phone, code), s.Customers.maxAttempts())
+		r.Context(), phone, control.CustomerOTPCodeHash(phone, code),
+		strings.TrimSpace(request.Device.ID), s.Customers.maxAttempts())
 	var wrong *control.CustomerOTPWrong
 	switch {
 	case errors.As(err, &wrong):

@@ -824,6 +824,15 @@ func (s *FazerSupplier) KeepWarm(ctx context.Context, every time.Duration) {
 	}
 }
 
+// NoteCreditRefused: FazerCards refused a purchase for want of balance. See
+// CreditRefusalNoter.
+func (s *FazerSupplier) NoteCreditRefused(ctx context.Context) {
+	s.mu.Lock()
+	s.balance, s.balanceAt = new(big.Rat), s.now()
+	s.mu.Unlock()
+	s.readBalance(ctx)
+}
+
 // LastBalance is the company's balance at FazerCards as the offer sync (or
 // KeepWarm) last read it, in dollars.
 func (s *FazerSupplier) LastBalance() (*big.Rat, string, time.Time, bool) {

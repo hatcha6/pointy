@@ -92,7 +92,7 @@ class AmbientLight extends StatelessWidget {
 
   /// A touch more saturation, the way ambient light reads richer than the
   /// picture it comes from.
-  static const _richer = ColorFilter.matrix([
+  static const richer = ColorFilter.matrix([
     1.21, -0.19, -0.02, 0, 0, //
     -0.06, 1.14, -0.02, 0, 0, //
     -0.06, -0.19, 1.25, 0, 0, //
@@ -147,7 +147,7 @@ class AmbientLight extends StatelessWidget {
                       maxWidth: constraints.maxWidth + _bleed * 2,
                       maxHeight: constraints.maxHeight + _bleed * 2,
                       child: ColorFiltered(
-                        colorFilter: _richer,
+                        colorFilter: richer,
                         child: CardArtImage(brand: brand),
                       ),
                     ),

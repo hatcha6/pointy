@@ -102,15 +102,22 @@ type CustomerSession struct {
 	CustomerID string `json:"customer_id"`
 	AccessHash string `json:"access_hash"`
 	// RefreshHash is the current refresh token; PreviousRefreshHash the one it
-	// replaced at RotatedAt, honoured for CustomerRefreshGrace so a client
-	// that lost the answer to its refresh can retry.
+	// replaced at RotatedAt. The previous one still rotates for
+	// CustomerRefreshGrace, and after that for as long as the pair it was
+	// swapped for has never been used (RotationConfirmedAt unset): the device
+	// asked, the relay answered, and the answer never arrived (a dropped
+	// connection, a timeout on a weak network, the app killed mid-refresh).
+	// Once the new pair is used, the old token coming back is a stolen copy.
 	RefreshHash         string    `json:"refresh_hash"`
 	PreviousRefreshHash string    `json:"previous_refresh_hash,omitempty"`
 	RotatedAt           time.Time `json:"rotated_at,omitempty"`
-	DeviceID            string    `json:"device_id,omitempty"`
-	DeviceName          string    `json:"device_name,omitempty"`
-	Platform            string    `json:"platform,omitempty"`
-	CreatedAt           time.Time `json:"created_at"`
+	// RotationConfirmedAt is when the pair issued at RotatedAt was first
+	// used: the device has it, so the previous refresh token is spent.
+	RotationConfirmedAt *time.Time `json:"rotation_confirmed_at,omitempty"`
+	DeviceID            string     `json:"device_id,omitempty"`
+	DeviceName          string     `json:"device_name,omitempty"`
+	Platform            string     `json:"platform,omitempty"`
+	CreatedAt           time.Time  `json:"created_at"`
 	// LastSeenAt moves on each refresh, not on each request.
 	LastSeenAt      time.Time `json:"last_seen_at"`
 	AccessExpiresAt time.Time `json:"access_expires_at"`
@@ -131,6 +138,10 @@ type CustomerTokens struct {
 const (
 	// CustomerRefreshGrace is how long a rotated refresh token still rotates.
 	CustomerRefreshGrace = time.Minute
+	// CustomerOTPReplayWindow is how long a code just accepted still signs in
+	// the same device again: the answer to the first try can be lost on a
+	// weak line, and the code it spent was the customer's only one.
+	CustomerOTPReplayWindow = 2 * time.Minute
 	// MaxCustomerSessions is how many devices one customer keeps; the least
 	// recently seen is signed out to make room.
 	MaxCustomerSessions   = 10
@@ -160,11 +171,14 @@ type CustomerStore interface {
 	CancelCustomerOTP(ctx context.Context, phone, codeHash string) error
 	// VerifyCustomerOTP spends the waiting code. A match signs the phone in,
 	// creating its customer on first sign-in (created=true). A miss is a
-	// *CustomerOTPWrong, or ErrCustomerOTPLocked on the last attempt.
-	VerifyCustomerOTP(ctx context.Context, phone, codeHash string, maxAttempts int) (Customer, bool, error)
+	// *CustomerOTPWrong, or ErrCustomerOTPLocked on the last attempt. The
+	// code just spent signs [device] in again for CustomerOTPReplayWindow
+	// (none for an empty device).
+	VerifyCustomerOTP(ctx context.Context, phone, codeHash, device string, maxAttempts int) (Customer, bool, error)
 	GetCustomer(ctx context.Context, id string) (Customer, error)
 	// CreateCustomerSession stores a new device, signing out the oldest beyond
-	// MaxCustomerSessions.
+	// MaxCustomerSessions, and any earlier session of the same device id (it
+	// signed in again: the app holds one session at a time).
 	CreateCustomerSession(ctx context.Context, session CustomerSession) (CustomerSession, error)
 	// CustomerByAccessToken resolves a live access token.
 	CustomerByAccessToken(ctx context.Context, accessHash string) (Customer, CustomerSession, error)
@@ -208,6 +222,10 @@ type customerOTP struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	Day       string    `json:"day"`
 	Sends     int       `json:"sends"`
+	// The code last accepted, for whom and when: see CustomerOTPReplayWindow.
+	UsedHash   string    `json:"used_hash,omitempty"`
+	UsedDevice string    `json:"used_device,omitempty"`
+	UsedAt     time.Time `json:"used_at,omitzero"`
 }
 
 // issue applies a request to the phone's previous state.
@@ -244,7 +262,10 @@ func (o customerOTP) challenge(request CustomerOTPRequest) CustomerOTPChallenge 
 }
 
 // verify checks a guess. It returns the state to keep and whether it matched.
-func (o customerOTP) verify(codeHash string, maxAttempts int, now time.Time) (customerOTP, error) {
+func (o customerOTP) verify(codeHash, device string, maxAttempts int, now time.Time) (customerOTP, error) {
+	if o.replays(codeHash, device, now) {
+		return o, nil
+	}
 	if o.CodeHash == "" || !now.Before(o.ExpiresAt) {
 		return o, ErrCustomerOTPExpired
 	}
@@ -254,6 +275,7 @@ func (o customerOTP) verify(codeHash string, maxAttempts int, now time.Time) (cu
 	if subtle.ConstantTimeCompare([]byte(o.CodeHash), []byte(codeHash)) == 1 {
 		o.CodeHash = ""
 		o.Attempts = 0
+		o.UsedHash, o.UsedDevice, o.UsedAt = codeHash, device, now
 		return o, nil
 	}
 	o.Attempts++
@@ -267,6 +289,16 @@ func (o customerOTP) verify(codeHash string, maxAttempts int, now time.Time) (cu
 	return o, &CustomerOTPWrong{AttemptsLeft: left}
 }
 
+// replays reports whether codeHash is the code this phone just spent, sent
+// again by the device that spent it within CustomerOTPReplayWindow: the
+// first answer was lost on its way. Never for another device, so a code read
+// off someone's screen is no more use after it signed them in than before.
+func (o customerOTP) replays(codeHash, device string, now time.Time) bool {
+	return device != "" && o.UsedHash != "" && o.UsedDevice == device &&
+		now.Before(o.UsedAt.Add(CustomerOTPReplayWindow)) &&
+		subtle.ConstantTimeCompare([]byte(o.UsedHash), []byte(codeHash)) == 1
+}
+
 // refreshVerdict decides what a presented refresh token may do to a session.
 func refreshVerdict(session CustomerSession, refreshHash string, now time.Time) error {
 	if !now.Before(session.ExpiresAt) {
@@ -275,9 +307,8 @@ func refreshVerdict(session CustomerSession, refreshHash string, now time.Time) 
 	if subtle.ConstantTimeCompare([]byte(session.RefreshHash), []byte(refreshHash)) == 1 {
 		return nil
 	}
-	if session.PreviousRefreshHash != "" &&
-		subtle.ConstantTimeCompare([]byte(session.PreviousRefreshHash), []byte(refreshHash)) == 1 {
-		if now.Before(session.RotatedAt.Add(CustomerRefreshGrace)) {
+	if isPreviousRefresh(session, refreshHash) {
+		if now.Before(session.RotatedAt.Add(CustomerRefreshGrace)) || session.RotationConfirmedAt == nil {
 			return nil
 		}
 		return ErrCustomerRefreshReused
@@ -285,13 +316,26 @@ func refreshVerdict(session CustomerSession, refreshHash string, now time.Time) 
 	return ErrCustomerSessionNotFound
 }
 
-func rotateCustomerSession(session CustomerSession, next CustomerTokens, now time.Time) CustomerSession {
-	// A retry inside the grace window rotates again but keeps the original
-	// previous hash, so the window never slides.
-	if session.RefreshHash != "" && !(session.PreviousRefreshHash != "" && now.Before(session.RotatedAt.Add(CustomerRefreshGrace))) {
+func isPreviousRefresh(session CustomerSession, refreshHash string) bool {
+	return session.PreviousRefreshHash != "" &&
+		subtle.ConstantTimeCompare([]byte(session.PreviousRefreshHash), []byte(refreshHash)) == 1
+}
+
+// needsRotationConfirmed: the session's current pair was issued by a
+// rotation, and this is its first use.
+func needsRotationConfirmed(session CustomerSession) bool {
+	return session.PreviousRefreshHash != "" && session.RotationConfirmedAt == nil
+}
+
+func rotateCustomerSession(session CustomerSession, refreshHash string, next CustomerTokens, now time.Time) CustomerSession {
+	// A retry with the previous token (its answer was lost) swaps the pair
+	// again but keeps the previous hash and its time, so the window never
+	// slides, and the pair the lost answer carried is dead.
+	if session.RefreshHash != "" && !isPreviousRefresh(session, refreshHash) {
 		session.PreviousRefreshHash = session.RefreshHash
 		session.RotatedAt = now
 	}
+	session.RotationConfirmedAt = nil
 	session.AccessHash = next.AccessHash
 	session.RefreshHash = next.RefreshHash
 	session.AccessExpiresAt = next.AccessExpiresAt
@@ -359,7 +403,7 @@ func (s *FileStore) CancelCustomerOTP(_ context.Context, phone, codeHash string)
 	return s.saveLocked()
 }
 
-func (s *FileStore) VerifyCustomerOTP(_ context.Context, phone, codeHash string, maxAttempts int) (Customer, bool, error) {
+func (s *FileStore) VerifyCustomerOTP(_ context.Context, phone, codeHash, device string, maxAttempts int) (Customer, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.customersLocked()
@@ -368,7 +412,7 @@ func (s *FileStore) VerifyCustomerOTP(_ context.Context, phone, codeHash string,
 	if !ok {
 		return Customer{}, false, ErrCustomerOTPExpired
 	}
-	next, verdict := otp.verify(codeHash, maxAttempts, now)
+	next, verdict := otp.verify(codeHash, device, maxAttempts, now)
 	c.OTPs[phone] = next
 	if verdict != nil {
 		if err := s.saveLocked(); err != nil {
@@ -439,9 +483,14 @@ func (s *FileStore) CreateCustomerSession(_ context.Context, session CustomerSes
 			delete(c.Sessions, id)
 			continue
 		}
-		if existing.CustomerID == session.CustomerID {
-			mine = append(mine, existing)
+		if existing.CustomerID != session.CustomerID {
+			continue
 		}
+		if session.DeviceID != "" && existing.DeviceID == session.DeviceID {
+			delete(c.Sessions, id)
+			continue
+		}
+		mine = append(mine, existing)
 	}
 	sortSessionsBySeen(mine)
 	for len(mine) >= MaxCustomerSessions {
@@ -466,19 +515,27 @@ func sortSessionsBySeen(sessions []CustomerSession) {
 }
 
 func (s *FileStore) CustomerByAccessToken(_ context.Context, accessHash string) (Customer, CustomerSession, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	// A write lock: the first use of a rotated pair confirms the rotation.
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.data.Customers == nil || accessHash == "" {
 		return Customer{}, CustomerSession{}, ErrCustomerSessionNotFound
 	}
 	now := s.clock.Now().UTC()
-	for _, session := range s.data.Customers.Sessions {
+	for id, session := range s.data.Customers.Sessions {
 		if subtle.ConstantTimeCompare([]byte(session.AccessHash), []byte(accessHash)) != 1 {
 			continue
 		}
 		customer, ok := s.data.Customers.Customers[session.CustomerID]
 		if !now.Before(session.AccessExpiresAt) || !ok || customer.DeletedAt != nil {
 			break
+		}
+		if needsRotationConfirmed(session) {
+			session.RotationConfirmedAt = &now
+			s.data.Customers.Sessions[id] = session
+			if err := s.saveLocked(); err != nil {
+				return Customer{}, CustomerSession{}, err
+			}
 		}
 		return customer, session, nil
 	}
@@ -505,7 +562,7 @@ func (s *FileStore) RefreshCustomerSession(_ context.Context, refreshHash string
 		if customer, ok := c.Customers[session.CustomerID]; !ok || customer.DeletedAt != nil {
 			return CustomerSession{}, ErrCustomerSessionNotFound
 		}
-		session = rotateCustomerSession(session, next, now)
+		session = rotateCustomerSession(session, refreshHash, next, now)
 		c.Sessions[id] = session
 		if err := s.saveLocked(); err != nil {
 			return CustomerSession{}, err
@@ -623,12 +680,12 @@ func (s *CachedInstallationStore) CancelCustomerOTP(ctx context.Context, phone, 
 	return store.CancelCustomerOTP(ctx, phone, codeHash)
 }
 
-func (s *CachedInstallationStore) VerifyCustomerOTP(ctx context.Context, phone, codeHash string, maxAttempts int) (Customer, bool, error) {
+func (s *CachedInstallationStore) VerifyCustomerOTP(ctx context.Context, phone, codeHash, device string, maxAttempts int) (Customer, bool, error) {
 	store, err := s.customerStore()
 	if err != nil {
 		return Customer{}, false, err
 	}
-	return store.VerifyCustomerOTP(ctx, phone, codeHash, maxAttempts)
+	return store.VerifyCustomerOTP(ctx, phone, codeHash, device, maxAttempts)
 }
 
 func (s *CachedInstallationStore) GetCustomer(ctx context.Context, id string) (Customer, error) {

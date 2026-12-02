@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart' show PredictiveBackEvent;
 
 import '../design/cards_tokens.dart';
+import 'renderer_thread.dart';
 
 /// What a page opens out of: a card on a shelf, a row of a list. It is what
 /// grows into the page: the page's container starts as this very widget, at
@@ -387,7 +388,12 @@ class ContainerPageRoute<T> extends MaterialPageRoute<T> {
   }
 
   // The page beneath stands still: it does not slide away as it would under
-  // the platform's own transition.
+  // the platform's own transition. It is handed back as it is, never in a
+  // wrapper: the framework applies this only while this page moves, so a
+  // wrapper came and went at each push and pop, and every widget of the page
+  // beneath was taken out of the tree and put back, and built again (the
+  // whole shelf, 2,000 widgets, at the first frame of each). Where it is an
+  // image while covered, its own [TransitionSnapshot] makes it one.
   @override
   DelegatedTransitionBuilder? get delegatedTransition => _still;
 
@@ -417,9 +423,7 @@ class ContainerPageRoute<T> extends MaterialPageRoute<T> {
     Animation<double> secondaryAnimation,
     bool allowSnapshotting,
     Widget? child,
-  ) => child == null || !kIsWeb
-      ? child
-      : TransitionSnapshot(animation: secondaryAnimation, child: child);
+  ) => child;
 
   @override
   Widget buildTransitions(
@@ -437,10 +441,14 @@ class ContainerPageRoute<T> extends MaterialPageRoute<T> {
       secondaryAnimation = kAlwaysDismissedAnimation;
     }
     Widget page = _ContainerTransform(route: this, child: child);
-    if (kIsWeb && _underAnother) {
+    if (kIsWeb) {
       // Another of these opening over this page: it stands still, as an
-      // image (see [TransitionSnapshot]).
-      page = TransitionSnapshot(animation: above, child: page);
+      // image (see [TransitionSnapshot]). Wrapped whether or not one is,
+      // so the page keeps its place in the tree (see [_still]).
+      page = TransitionSnapshot(
+        animation: _underAnother ? above : kAlwaysDismissedAnimation,
+        child: page,
+      );
     }
     if (platform == TargetPlatform.iOS) {
       // The system's edge swipe, without its slide: the finger moves this
@@ -1031,6 +1039,13 @@ class _PredictiveBackState extends State<_PredictiveBack>
 /// card's art arriving, the tapped tile leaving its place), and never while
 /// [animation] stands still: a settled page is the page itself, live. A page
 /// holding a platform view (the payment frame) is drawn live throughout.
+///
+/// Only where the app draws on a thread of its own ([drawsOnOwnThread]).
+/// Where it shares the page's one thread (Safari on an iPhone), capturing
+/// both pages stalled every transition before it moved, measured on the
+/// owner's iPhone (Nov 2026): 0.3 to 0.6 s at each open and each back
+/// swipe, 1.2 s at the first. Drawn live there, the open waits under 0.2 s
+/// and the swipe not at all.
 class TransitionSnapshot extends StatefulWidget {
   const TransitionSnapshot({
     super.key,
@@ -1095,6 +1110,14 @@ class _TransitionSnapshotState extends State<TransitionSnapshot> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      SnapshotWidget(controller: _controller, child: widget.child);
+  Widget build(BuildContext context) => !drawsOnOwnThread
+      ? widget.child
+      : SnapshotWidget(
+          controller: _controller,
+          // A page holding a platform view (the payment frame) cannot be
+          // drawn into an image: it is drawn live, where the default would
+          // throw at every frame of its transition.
+          mode: SnapshotMode.permissive,
+          child: widget.child,
+        );
 }

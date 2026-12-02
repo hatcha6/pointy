@@ -485,11 +485,15 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
           BusyButton(
             busy: model.busy,
             onPressed:
-                !_accountReady || (!model.creditCovers && model.method == null)
+                model.unavailable ||
+                    !_accountReady ||
+                    (!model.creditCovers && model.method == null)
                 ? null
                 : _pay,
             child: Text(
-              model.creditCovers
+              model.unavailable
+                  ? l10n.itemUnavailableAction
+                  : model.creditCovers
                   ? l10n.payFromCredit
                   : l10n.payAmount(formatMoney(l10n, model.toPay)),
             ),

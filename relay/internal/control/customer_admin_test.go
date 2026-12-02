@@ -68,7 +68,7 @@ func adminSignIn(t *testing.T, store customerAdminTestStore, phone, code string)
 	}); err != nil {
 		t.Fatalf("otp for %s: %v", phone, err)
 	}
-	customer, _, err := store.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, code), 5)
+	customer, _, err := store.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, code), "", 5)
 	return customer, err
 }
 

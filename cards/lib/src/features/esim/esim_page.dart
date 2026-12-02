@@ -194,7 +194,37 @@ class _EsimPageState extends State<EsimPage> with WidgetsBindingObserver {
 
   EsimDeviceFacts get _facts => CardsScope.of(context).esimCompatibility.facts;
 
-  Future<void> _load() async {
+  /// One read at a time: a retry tapped, or a change heard, while one is on
+  /// its way is read once more after it (never two at once, never a change
+  /// answered by a read that started before it).
+  /// How often, and how far apart, a just-delivered order is asked for its
+  /// eSIM before the page says it has none.
+  static const _esimAsks = 3;
+  static const _esimAskEvery = Duration(seconds: 2);
+
+  Future<void>? _reading;
+  bool _readAgain = false;
+
+  Future<void> _load() {
+    if (_reading case final reading?) {
+      _readAgain = true;
+      return reading;
+    }
+    return _reading = () async {
+      do {
+        _readAgain = false;
+        await _loadNow();
+      } while (_readAgain && mounted);
+    }().whenComplete(() => _reading = null);
+  }
+
+  /// «حاول مجدداً»: the page shows it is reading again, not the error it had.
+  void _retry() {
+    setState(() => _error = null);
+    _load();
+  }
+
+  Future<void> _loadNow() async {
     final dependencies = CardsScope.of(context);
     final store = _store;
     var iccid = widget.iccid ?? _esim?.iccid;
@@ -225,16 +255,28 @@ class _EsimPageState extends State<EsimPage> with WidgetsBindingObserver {
       return;
     }
     if (iccid == null) {
-      // The row is written before the order is told delivered.
-      final found = await dependencies.esim.esimOfOrder(widget.orderId!);
-      switch (found) {
-        case Ok(:final value):
-          iccid = value?.iccid;
-        case Error(:final exception):
-          if (mounted) {
-            setState(() => _error = exception);
-          }
+      // The row is written before the order is told delivered, but the
+      // list it is read from can lag a moment behind: asked a few times
+      // before the page says there is none.
+      for (var ask = 0; ; ask++) {
+        final found = await dependencies.esim.esimOfOrder(widget.orderId!);
+        if (!mounted) {
           return;
+        }
+        switch (found) {
+          case Ok(:final value):
+            iccid = value?.iccid;
+          case Error(:final exception):
+            setState(() => _error = exception);
+            return;
+        }
+        if (iccid != null || ask >= _esimAsks) {
+          break;
+        }
+        await Future<void>.delayed(_esimAskEvery);
+        if (!mounted) {
+          return;
+        }
       }
       if (iccid == null) {
         if (mounted) {
@@ -371,6 +413,7 @@ class _EsimPageState extends State<EsimPage> with WidgetsBindingObserver {
     return showCardsDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(title),
         content: TextField(
           controller: controller,
@@ -557,7 +600,7 @@ class _EsimPageState extends State<EsimPage> with WidgetsBindingObserver {
                           title: l10n.esimLoadFailed,
                           body: relayErrorText(l10n, _error!),
                           actionLabel: l10n.esimTryAgain,
-                          onAction: _load,
+                          onAction: _retry,
                         )
                       : ListView(
                           padding: padding,

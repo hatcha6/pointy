@@ -34,6 +34,10 @@ class OffersModel extends ChangeNotifier {
   bool get loaded => _loaded;
   bool _loaded = false;
 
+  /// The last read failed (no connection, most likely): a page with none in
+  /// hand offers to read them again rather than saying there are none.
+  bool failed = false;
+
   Future<void>? _loading;
   bool _asked = false;
 
@@ -66,6 +70,7 @@ class OffersModel extends ChangeNotifier {
       _offers = value;
       signedIn = mine;
     }
+    failed = result is Error;
     _loaded = true;
     notifyListeners();
   }

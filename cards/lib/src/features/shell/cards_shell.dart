@@ -47,7 +47,7 @@ class _CardsShellState extends State<CardsShell> {
   late int _tab = widget.initialTab;
   ShelfModel? _shelf;
   ValueNotifier<Object?>? _session;
-  ValueNotifier<int>? _orders;
+  ValueListenable<int>? _orders;
   LinkInbox? _links;
   final _homeReset = HomeReset();
 
@@ -137,6 +137,10 @@ class _CardsShellState extends State<CardsShell> {
   /// Counts the visits to «حسابي»: each one reads the credit again.
   int _accountVisit = 0;
 
+  /// «حسابي» is built on its first visit, not at launch: hidden, it read the
+  /// credit and the signed-in devices before the customer ever looked.
+  late bool _accountBuilt = widget.initialTab == CardsTab.account.index;
+
   void _go(int tab) {
     if (tab != _tab) {
       _screen(tab);
@@ -145,6 +149,7 @@ class _CardsShellState extends State<CardsShell> {
       }
       if (tab == CardsTab.account.index) {
         _accountVisit++;
+        _accountBuilt = true;
       }
     }
     setState(() => _tab = tab);
@@ -297,7 +302,7 @@ class _CardsShellState extends State<CardsShell> {
     if (!kIsWeb || !mounted || shelf == null) {
       return;
     }
-    if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
+    if (!(_route?.isCurrent ?? true)) {
       return;
     }
     final CardsLink link = _tab == 0
@@ -341,13 +346,22 @@ class _CardsShellState extends State<CardsShell> {
     // A tap on the status bar scrolls the tab on show to its top: the shelf
     // by its own controller, the other tabs by the route's, as any page.
     final route = PrimaryScrollController.maybeOf(context);
-    return StatusTapScrolls(
-      controller: _tab == CardsTab.shelf.index || route == null
-          ? _homeScroll
-          : route,
-      child: _layout(context, route),
+    return _RouteReader(
+      onRoute: (route) => _route = route,
+      child: StatusTapScrolls(
+        controller: _tab == CardsTab.shelf.index || route == null
+            ? _homeScroll
+            : route,
+        child: _layout(context, route),
+      ),
     );
   }
+
+  /// The shell's route, for [_showLocation] to tell whether a page is on
+  /// top. Read by [_RouteReader], never by the shell itself: a dependency
+  /// here rebuilt every tab (2,600 widgets) as each page opened and closed
+  /// over it, in the middle of its transition.
+  ModalRoute<Object?>? _route;
 
   Widget _layout(BuildContext context, ScrollController? route) {
     final padding = MediaQuery.paddingOf(context);
@@ -360,7 +374,9 @@ class _CardsShellState extends State<CardsShell> {
         _tab == 1
             ? MyCardsPage(key: ValueKey(_myCardsVisit), onBrowse: () => _go(0))
             : const SizedBox.shrink(),
-        AccountPage(visit: _accountVisit),
+        _accountBuilt
+            ? AccountPage(visit: _accountVisit)
+            : const SizedBox.shrink(),
       ],
     );
     // The tabs' own scroll views go by the route's controller, as before.
@@ -448,4 +464,20 @@ class _CardsShellState extends State<CardsShell> {
     theme.navigationBarTheme.backgroundColor ?? theme.colorScheme.surface,
     theme.scaffoldBackgroundColor,
   );
+}
+
+/// Hands [onRoute] the route it is in, and stays the only thing that
+/// rebuilds when that route is covered or uncovered: [child] is the same
+/// widget each time, so nothing under it builds again.
+class _RouteReader extends StatelessWidget {
+  const _RouteReader({required this.onRoute, required this.child});
+
+  final ValueChanged<ModalRoute<Object?>?> onRoute;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    onRoute(ModalRoute.of(context));
+    return child;
+  }
 }

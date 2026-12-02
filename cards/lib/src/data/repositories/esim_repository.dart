@@ -53,6 +53,11 @@ class EsimRepository {
   /// Moves when an eSIM was bought, topped up or renamed here.
   final ValueNotifier<int> changes = ValueNotifier(0);
 
+  /// The tag of each saved answer this launch already read or wrote, by key,
+  /// with whose it is: a shelf already in memory asks "changed?" with it
+  /// instead of reading and decoding the saved copy from disk again.
+  final Map<String, ({String owner, String? etag})> _tags = {};
+
   /// A saved answer and the tag the relay gave it, when it was saved for
   /// [owner] and can still be read.
   Future<({Map<String, dynamic> body, String? etag})?> _saved(
@@ -68,10 +73,9 @@ class EsimRepository {
       if (saved['owner'] != owner) {
         return null;
       }
-      return (
-        body: saved['body'] as Map<String, dynamic>,
-        etag: saved['etag'] as String?,
-      );
+      final etag = saved['etag'] as String?;
+      _tags[key] = (owner: owner, etag: etag);
+      return (body: saved['body'] as Map<String, dynamic>, etag: etag);
     } on Object {
       // A saved copy that cannot be read is no saved copy.
       return null;
@@ -84,6 +88,7 @@ class EsimRepository {
     Map<String, dynamic> body,
     String? etag,
   ) async {
+    _tags[key] = (owner: owner, etag: etag);
     try {
       await preferences?.setString(
         key,
@@ -96,23 +101,35 @@ class EsimRepository {
 
   /// [path] as the relay has it now. The saved copy's tag goes with the
   /// question: an answer that did not change costs a 304 and no download.
+  ///
+  /// [held] is the answer already in memory for this customer: with the tag
+  /// it came with, the saved copy is not read again.
   Future<T> _fresh<T>(
     String path,
     String key,
-    T Function(Map<String, dynamic>) read,
-  ) async {
+    T Function(Map<String, dynamic>) read, {
+    T? held,
+  }) async {
     final owner = _owner();
-    // Only a copy that reads can be answered "not modified".
-    final saved = await _saved(key, owner);
     T? kept;
-    try {
-      kept = saved == null ? null : read(saved.body);
-    } on Object {
-      kept = null;
+    String? etag;
+    final tag = _tags[key];
+    if (held != null && tag != null && tag.owner == owner) {
+      kept = held;
+      etag = tag.etag;
+    } else {
+      // Only a copy that reads can be answered "not modified".
+      final saved = await _saved(key, owner);
+      try {
+        kept = saved == null ? null : read(saved.body);
+      } on Object {
+        kept = null;
+      }
+      etag = saved?.etag;
     }
     final answer = await api.getIfChanged(
       path,
-      etag: kept == null ? null : saved?.etag,
+      etag: kept == null ? null : etag,
       withSession: true,
     );
     if (answer == null) {
@@ -152,14 +169,36 @@ class EsimRepository {
 
   /// The shelf as the relay has it now. The saved copy shows first, and a
   /// shelf that could not be read keeps what it had.
-  Future<Result<EsimShelf>> loadShelf() async {
+  ///
+  /// Asked twice at once (the shell and the home entry both ask at launch),
+  /// it reads once.
+  Future<Result<EsimShelf>> loadShelf() {
     final owner = _owner();
-    await cachedShelf();
+    final running = _shelfLoad;
+    if (running != null && running.owner == owner) {
+      return running.load;
+    }
+    final load = _loadShelf();
+    _shelfLoad = (owner: owner, load: load);
+    load.whenComplete(() {
+      if (identical(_shelfLoad?.load, load)) {
+        _shelfLoad = null;
+      }
+    }).ignore();
+    return load;
+  }
+
+  ({String owner, Future<Result<EsimShelf>> load})? _shelfLoad;
+
+  Future<Result<EsimShelf>> _loadShelf() async {
+    final owner = _owner();
+    final held = await cachedShelf();
     return Result.guard(() async {
       final answer = await _fresh(
         '/v1/customers/esim/destinations',
         _shelfKey,
         EsimShelf.fromJson,
+        held: _shelfOwner == owner ? held : null,
       );
       // The customer changed on the way: shown (the change asks again), but
       // nobody's.
@@ -193,6 +232,7 @@ class EsimRepository {
           '/v1/customers/esim/destinations/${Uri.encodeComponent(key)}',
           _destinationKey(key),
           EsimDestination.fromJson,
+          held: _destinationsOwner == owner ? _destinations[key] : null,
         );
         if (_owner() == owner) {
           if (_destinationsOwner != owner) {

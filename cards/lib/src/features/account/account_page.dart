@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:pointy_brand/pointy_brand.dart';
 
@@ -146,7 +147,7 @@ class _SignedInState extends State<_SignedIn> {
   CreditStatement? _credit;
   List<DeviceSession> _devices = const [];
   bool _started = false;
-  ValueNotifier<int>? _purchases;
+  ValueListenable<int>? _purchases;
 
   @override
   void didChangeDependencies() {
@@ -156,7 +157,8 @@ class _SignedInState extends State<_SignedIn> {
       _started = true;
       // A purchase paid from the credit, or refunded into it, shows here
       // without the page being pulled down.
-      _purchases = CardsScope.of(context).orders.changes..addListener(_load);
+      _purchases = CardsScope.of(context).orders.changes
+        ..addListener(_purchased);
       _load();
     }
   }
@@ -171,8 +173,16 @@ class _SignedInState extends State<_SignedIn> {
 
   @override
   void dispose() {
-    _purchases?.removeListener(_load);
+    _purchases?.removeListener(_purchased);
     super.dispose();
+  }
+
+  /// A purchase moved the credit. Read now while the page is shown; hidden,
+  /// the next visit reads it (the shell counts visits).
+  void _purchased() {
+    if (mounted && TickerMode.getValuesNotifier(context).value.enabled) {
+      _load();
+    }
   }
 
   /// The read on its way: asking again meanwhile waits for it.
@@ -220,24 +230,16 @@ class _SignedInState extends State<_SignedIn> {
   Future<void> _signOut() async {
     final dependencies = CardsScope.of(context);
     await dependencies.auth.signOut();
-    // Each on its own: one store that fails must not keep the others.
-    for (final clear in [
-      dependencies.vault.clear,
-      dependencies.cards.clear,
-      dependencies.payments.clear,
-      dependencies.accounts.clear,
-      dependencies.esim.clearKept,
-      dependencies.orders.clearKept,
-    ]) {
-      try {
-        await clear();
-      } on Object {
-        // Left for the next sign-out.
-      }
-    }
+    await dependencies.forgetCustomer();
   }
 
+  /// A deletion on its way: a second tap sends no second one.
+  bool _deleting = false;
+
   Future<void> _delete() async {
+    if (_deleting) {
+      return;
+    }
     final l10n = AppLocalizations.of(context);
     // A step that cannot be undone is felt before it is read.
     Haptics.warning();
@@ -264,16 +266,16 @@ class _SignedInState extends State<_SignedIn> {
     if (confirmed != true || !mounted) {
       return;
     }
+    if (_deleting) {
+      return;
+    }
     final dependencies = CardsScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
+    _deleting = true;
     final result = await dependencies.auth.deleteAccount();
+    _deleting = false;
     if (result is Ok) {
-      await dependencies.vault.clear();
-      await dependencies.cards.clear();
-      await dependencies.payments.clear();
-      await dependencies.accounts.clear();
-      await dependencies.esim.clearKept();
-      await dependencies.orders.clearKept();
+      await dependencies.forgetCustomer();
       messenger.showSnackBar(SnackBar(content: Text(l10n.accountDeleted)));
     } else {
       messenger.showSnackBar(

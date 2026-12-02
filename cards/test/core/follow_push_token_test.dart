@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -23,6 +24,47 @@ class TokenPush extends FixturePush {
 }
 
 void main() {
+  // The app's binding: followPushToken listens for the app coming back.
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('a token the relay could not be told is told on the next return to '
+      'the app', () async {
+    final told = <String>[];
+    var online = false;
+    final relay = fixtureRelay();
+    final client = MockClient((request) async {
+      if (request.method == 'PUT' &&
+          request.url.path == '/v1/customers/me/push') {
+        if (!online) {
+          throw http.ClientException('off');
+        }
+        told.add((jsonDecode(request.body) as Map)['token'] as String);
+        return http.Response('', 204);
+      }
+      final copy = http.Request(request.method, request.url)
+        ..headers.addAll(request.headers)
+        ..bodyBytes = request.bodyBytes;
+      return relay.send(copy).then(http.Response.fromStream);
+    });
+    final push = TokenPush();
+    await push.setEnabled(true);
+    final dependencies = fixtureDependencies(
+      client: client,
+      push: push,
+      retryDelays: const [],
+    );
+    followPushToken(dependencies);
+    await pumpEventQueue();
+    expect(told, isEmpty);
+
+    online = true;
+    final binding = TestWidgetsFlutterBinding.instance;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await pumpEventQueue();
+    expect(told, ['tok-1']);
+  });
+
   test('the relay is told where this phone takes notifications', () async {
     final told = <String>[];
     final relay = fixtureRelay();

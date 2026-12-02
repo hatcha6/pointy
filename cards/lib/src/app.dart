@@ -6,6 +6,7 @@ import '../l10n/generated/app_localizations.dart';
 import 'core/push/in_app_notices.dart';
 import 'dependencies.dart';
 import 'design/cards_theme.dart';
+import 'features/shell/web_warm_up.dart';
 import 'features/links/link_inbox.dart';
 import 'features/onboarding/first_run.dart';
 import 'features/shell/cards_shell.dart';
@@ -56,8 +57,11 @@ class CardsApp extends StatelessWidget {
         inbox: dependencies.links,
         child: _Home(
           home: home,
+          // Not the page titles: a new title rebuilt the whole app, every
+          // page in it, in the middle of the transition that changed it.
+          // [_PageTitle] below follows them by itself.
           child: ListenableBuilder(
-            listenable: Listenable.merge([settings, _titles]),
+            listenable: settings,
             builder: (context, _) => MaterialApp(
               onGenerateTitle: (context) =>
                   _titles.title(AppLocalizations.of(context).appTitle),
@@ -83,7 +87,9 @@ class CardsApp extends StatelessWidget {
                 }
                 app = GetAppBanner(child: app);
                 app = InAppNotices(push: dependencies.push, child: app);
+                app = WebWarmUp(child: app);
                 app = WebEdges(child: app);
+                app = _PageTitle(titles: _titles, child: app);
                 if (splash != null) {
                   app = _WithSplash(opening: splash!, child: app);
                 }
@@ -107,6 +113,27 @@ class CardsApp extends StatelessWidget {
     settings: const RouteSettings(name: Navigator.defaultRouteName),
     builder: (context) =>
         _Home.of(context) ?? const FirstRun(child: CardsShell()),
+  );
+}
+
+/// The tab title, kept as [titles] says while pages open and close, without
+/// rebuilding anything but itself: under the app's own, so it has the last
+/// word.
+class _PageTitle extends StatelessWidget {
+  const _PageTitle({required this.titles, required this.child});
+
+  final PageTitles titles;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: titles,
+    child: child,
+    builder: (context, child) => Title(
+      title: titles.title(AppLocalizations.of(context).appTitle),
+      color: Theme.of(context).colorScheme.primary,
+      child: child!,
+    ),
   );
 }
 
