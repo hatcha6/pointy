@@ -8,6 +8,9 @@
 //   topup-saved | topup-zone | topup-server | topup-telegram | topup-steam |
 //   topup-gift | topup-checkout | topup-preparing | topup-done |
 //   topup-receipt | topup-refunded | topup-board ;
+//   the virtual Visa card concept: vcard-board, vcard, vcard-empty,
+//   vcard-issue, vcard-topup, vcard-details, vcard-lock, vcard-push,
+//   vcard-code, vcard-txn, vcard-frozen, vcard-more ;
 //   add &theme=dark for dark, &channel=ios|play for a store
 //   build's shelf
 //   and &lang=en or &lang=fr for English or French (only while
@@ -77,6 +80,7 @@ import '../src/features/esim/esim_store_page.dart';
 import 'preview_scenarios.dart';
 import 'scenario_chip.dart';
 import 'splash_lab.dart';
+import 'virtual_card/vcard_surface.dart';
 
 Future<void> main() async {
   // Plain addresses like the real web build. The path opens like a tapped
@@ -620,6 +624,9 @@ class PreviewSurface extends StatelessWidget {
       ),
       'privacy' => const LegalPage(document: LegalDocument.privacy),
       'terms' => const LegalPage(document: LegalDocument.terms),
+      // The virtual Visa card concept (VIRTUAL_CARDS_PLAN.md).
+      'vcard-board' => const _Board(frames: vcardBoardFrames),
+      final vcard when vcard.startsWith('vcard') => VcardSurface(screen: vcard),
       _ => const CardsShell(),
     };
   }
@@ -704,10 +711,13 @@ class _RewardHostState extends State<_RewardHost> {
 }
 
 class _Board extends StatelessWidget {
-  const _Board({this.topUps = false});
+  const _Board({this.topUps = false, this.frames});
 
   /// The top-up's own screens instead of the app's main ones.
   final bool topUps;
+
+  /// A concept's own screens: (label, screen, dark).
+  final List<(String, String, bool)>? frames;
 
   @override
   Widget build(BuildContext context) {
@@ -738,7 +748,7 @@ class _Board extends StatelessWidget {
       ('الرئيسية · داكن', 'home', true),
       ('الكرت جاهز · داكن', 'reveal', true),
     ];
-    final frames = topUps ? topUpFrames : appFrames;
+    final frames = this.frames ?? (topUps ? topUpFrames : appFrames);
     return Scaffold(
       backgroundColor: const Color(0xFFE9ECEA),
       body: SingleChildScrollView(

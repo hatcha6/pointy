@@ -5,10 +5,8 @@
 // ship. Its words are the concept's, not yet in the localization files.
 
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
-import 'package:pointy_brand/pointy_brand.dart';
 
 import '../src/core/money.dart';
 import '../src/data/models/catalog.dart';
@@ -23,6 +21,7 @@ import '../src/shared/pressable.dart';
 import '../src/shared/section_header.dart';
 import '../src/shared/side_back.dart';
 import 'bundle_logos.dart';
+import 'concept_parts.dart';
 
 // --- the offer ---------------------------------------------------------------
 
@@ -595,7 +594,12 @@ class _BundlePageConceptState extends State<BundlePageConcept> {
       child: Scaffold(
         extendBodyBehindAppBar: GlassBar.extendsBody,
         appBar: const GlassBar(title: Text('باقة اللاعب')),
-        bottomNavigationBar: _BuyBar(price: price, apart: apart),
+        bottomNavigationBar: ConceptActionBar(
+          amount: _dinars(price),
+          note: 'بدلاً من ${_dinars(apart)}',
+          struck: true,
+          action: 'اشترِ الباقة',
+        ),
         body: Builder(
           builder: (context) => ListView(
             padding: CardsLayout.page(
@@ -707,20 +711,20 @@ class _BundlePageConceptState extends State<BundlePageConcept> {
               Grouped(
                 title: 'باقتك',
                 children: [
-                  _Line(
+                  ConceptLine(
                     label: '${uc.uc} شدّة ببجي',
                     value: _dinars(Money(uc.dirhams)),
                   ),
-                  _Line(
+                  ConceptLine(
                     label: 'رصيد ${network.name} ${recharge ~/ 1000} دينار',
                     value: _dinars(Money(recharge)),
                   ),
-                  _Line(
+                  ConceptLine(
                     label: 'وفّرت مع الباقة',
                     value: '− ${_dinars(saving)}',
                     color: const Color(0xFF079455),
                   ),
-                  _Line(
+                  ConceptLine(
                     label: 'المطلوب دفعه',
                     value: _dinars(price),
                     bold: true,
@@ -935,110 +939,6 @@ class _PlayerField extends StatelessWidget {
           ],
         ),
       ],
-    );
-  }
-}
-
-class _Line extends StatelessWidget {
-  const _Line({
-    required this.label,
-    required this.value,
-    this.color,
-    this.bold = false,
-  });
-
-  final String label;
-  final String value;
-  final Color? color;
-  final bool bold;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final style =
-        (bold ? theme.textTheme.titleMedium : theme.textTheme.bodyMedium)
-            ?.copyWith(color: color);
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: CardsSpace.lg,
-        vertical: CardsSpace.md,
-      ),
-      child: Row(
-        children: [
-          Expanded(child: Text(label, style: style)),
-          Text(value, style: PointyTypography.numeric(style!)),
-        ],
-      ),
-    );
-  }
-}
-
-/// The frosted bar under the thumb, as a brand page's: the price, what the
-/// two would cost apart, and the one button.
-class _BuyBar extends StatelessWidget {
-  const _BuyBar({required this.price, required this.apart});
-
-  final Money price;
-  final Money apart;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-        child: Container(
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface.withValues(alpha: 0.86),
-            border: Border(
-              top: BorderSide(color: theme.colorScheme.outline, width: 0.8),
-            ),
-          ),
-          child: SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                CardsSpace.gutter,
-                CardsSpace.md,
-                CardsSpace.gutter,
-                CardsSpace.md,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _dinars(price),
-                          style: PointyTypography.numeric(
-                            theme.textTheme.titleLarge!,
-                          ),
-                        ),
-                        Text(
-                          'بدلاً من ${_dinars(apart)}',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                            decoration: TextDecoration.lineThrough,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  SizedBox(
-                    width: 148,
-                    child: FilledButton(
-                      onPressed: () => Haptics.tap(),
-                      child: const Text('اشترِ الباقة'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

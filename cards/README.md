@@ -269,6 +269,8 @@ sale. Go-live steps: [`ESIM_GO_LIVE.md`](ESIM_GO_LIVE.md).
   951 x 669 (open on its side); confirm on the simulator. `STORE_SCREEN` in `lib/dev/store_shots.dart`
   takes the same `esim*` names on the Duo simulator.
 
+**Virtual Visa cards (concept, dev only):** `?screen=vcard-board`, or `vcard`, `vcard-empty`, `vcard-issue`, `vcard-topup`, `vcard-details`, `vcard-lock`, `vcard-push`, `vcard-code`, `vcard-txn`, `vcard-frozen`, `vcard-more` (`lib/dev/virtual_card/`; the study is [`VIRTUAL_CARDS_PLAN.md`](../VIRTUAL_CARDS_PLAN.md)).
+
 Previews: `make cards-preview`, then `?screen=board`, or any single screen:
 `home`, `brand`, `brand-itunes`, `sign-in`, `sign-in-code`, `checkout`,
 `wallet-code`, `preparing`, `preparing-play` (the waiting game, with its real sounds), `preparing-slow`, `runner-biomes` (the game's landscape changes, `&border=1..4`), `refunded`, `reveal`, `my-cards`, `account`,
