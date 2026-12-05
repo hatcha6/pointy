@@ -303,20 +303,6 @@ class _Effects extends StatelessWidget {
           ),
           child: ClipRRect(borderRadius: round, child: _art),
         ),
-        // The shelf's eSIM banner: a flag disc's shadow.
-        const DecoratedBox(
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: Colors.white,
-            boxShadow: [
-              BoxShadow(
-                color: Color(0x73001F1B),
-                blurRadius: 10,
-                offset: Offset(0, 4),
-              ),
-            ],
-          ),
-        ),
         // The buy bar's glass, and the card's own shadow.
         DecoratedBox(
           decoration: BoxDecoration(

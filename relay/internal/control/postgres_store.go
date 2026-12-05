@@ -13,6 +13,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// defaultPostgresMaxConns sizes one node's pool. Two nodes at 16 stay well
+// inside Postgres's default max_connections of 100.
+const defaultPostgresMaxConns = 16
+
 type PostgresStore struct {
 	pool  *pgxpool.Pool
 	clock Clock
@@ -33,6 +37,12 @@ func NewPostgresStore(
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, err
+	}
+	// pgx defaults to max(4, NumCPU), and a PaaS node reports one or two
+	// CPUs, so every request on a node queued for the same 4 connections.
+	// A pool_max_conns in the URL still wins.
+	if !strings.Contains(databaseURL, "pool_max_conns") {
+		config.MaxConns = defaultPostgresMaxConns
 	}
 	config.MaxConns = max(config.MaxConns, 4)
 

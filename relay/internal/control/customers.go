@@ -29,6 +29,19 @@ type Customer struct {
 	// again until unblocked. BlockedReason is the operator's note.
 	BlockedAt     *time.Time `json:"blocked_at,omitempty"`
 	BlockedReason string     `json:"blocked_reason,omitempty"`
+	// RepeatPhone marks an account opened on a number that had one before
+	// (deleted since): the person is not new, so nothing meant for new
+	// customers is theirs again (a campaign's reward, an offer already
+	// running when they came back). Read from the phone's sign-in row,
+	// which outlives a deletion.
+	RepeatPhone bool `json:"repeat_phone,omitempty"`
+}
+
+// TakesOfferFromStart reports whether an offer for everyone that started at
+// startsAt is the customer's: an account reopened on a known number takes
+// only the offers that started after it reopened.
+func (c Customer) TakesOfferFromStart(startsAt time.Time) bool {
+	return !c.RepeatPhone || !c.CreatedAt.After(startsAt)
 }
 
 // CustomerOTPRequest asks the store for a new sign-in code for a phone.
@@ -226,6 +239,9 @@ type customerOTP struct {
 	UsedHash   string    `json:"used_hash,omitempty"`
 	UsedDevice string    `json:"used_device,omitempty"`
 	UsedAt     time.Time `json:"used_at,omitzero"`
+	// HadAccount: the number signed in to an account once. It is never
+	// cleared, deletion included: it is what tells a number coming back.
+	HadAccount bool `json:"had_account,omitempty"`
 }
 
 // issue applies a request to the phone's previous state.
@@ -249,6 +265,8 @@ func (o customerOTP) issue(request CustomerOTPRequest, now time.Time) (customerO
 		ExpiresAt: now.Add(request.TTL),
 		Day:       day,
 		Sends:     o.Sends + 1,
+		// A new code never forgets the number had an account.
+		HadAccount: o.HadAccount,
 	}, nil
 }
 
@@ -421,6 +439,9 @@ func (s *FileStore) VerifyCustomerOTP(_ context.Context, phone, codeHash, device
 		return Customer{}, false, verdict
 	}
 	customer, created := Customer{}, true
+	repeat := otp.HadAccount
+	next.HadAccount = true
+	c.OTPs[phone] = next
 	for _, existing := range c.Customers {
 		if existing.Phone == phone && existing.DeletedAt == nil {
 			customer, created = existing, false
@@ -432,7 +453,7 @@ func (s *FileStore) VerifyCustomerOTP(_ context.Context, phone, codeHash, device
 		if err != nil {
 			return Customer{}, false, err
 		}
-		customer = Customer{ID: id, Phone: phone, CreatedAt: now}
+		customer = Customer{ID: id, Phone: phone, CreatedAt: now, RepeatPhone: repeat}
 	}
 	if customer.BlockedAt != nil {
 		// The code is spent all the same.
@@ -625,8 +646,10 @@ func (s *FileStore) DeleteCustomer(_ context.Context, customerID string) error {
 	}
 	now := s.clock.Now().UTC()
 	if otp, ok := c.OTPs[customer.Phone]; ok {
-		// Keep the row: its daily count still guards the number.
+		// Keep the row: its daily count still guards the number, and it
+		// remembers the number had an account.
 		otp.CodeHash = ""
+		otp.HadAccount = true
 		c.OTPs[customer.Phone] = otp
 	}
 	customer.Phone = ""

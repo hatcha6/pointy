@@ -263,6 +263,13 @@ func exerciseCustomerCampaigns(t *testing.T, store customerCampaignTestStore, cl
 	if _, err := store.UpdateCustomerCampaign(ctx, billboard.ID, CustomerCampaignUpdate{Reward: &tooMuch}); !errors.Is(err, ErrCustomerCampaignInvalid) {
 		t.Fatalf("reward too large: %v", err)
 	}
+	adCost, badCost := "90", "-1"
+	if costed, err := store.UpdateCustomerCampaign(ctx, billboard.ID, CustomerCampaignUpdate{AdCost: &adCost}); err != nil || costed.AdCost != "90.000" {
+		t.Fatalf("ad cost: %+v, %v", costed, err)
+	}
+	if _, err := store.UpdateCustomerCampaign(ctx, billboard.ID, CustomerCampaignUpdate{AdCost: &badCost}); !errors.Is(err, ErrCustomerCampaignInvalid) {
+		t.Fatalf("negative ad cost: %v", err)
+	}
 	if _, err := store.UpdateCustomerCampaign(ctx, "missing", CustomerCampaignUpdate{Active: &deactivate}); !errors.Is(err, ErrCustomerCampaignNotFound) {
 		t.Fatalf("missing campaign: %v", err)
 	}
@@ -279,8 +286,13 @@ func exerciseCustomerCampaigns(t *testing.T, store customerCampaignTestStore, cl
 		board.Spent != "20.000" || board.Active || board.Rewarded != 2 || board.RewardsGiven != "10.000" {
 		t.Fatalf("billboard stats %+v", board)
 	}
+	// One customer paid real money: the ad's 90 and the 10 of rewards are
+	// what that one cost.
+	if board.Payers != 1 || board.Paid != "20.000" || board.AdCost != "90.000" || board.CostPerPayer != "100.000" {
+		t.Fatalf("billboard payers %+v", board)
+	}
 	if ahmed.Customers != 2 || ahmed.Buyers != 0 || ahmed.Spent != "0.000" || len(ahmed.Clicks) != 0 ||
-		ahmed.Rewarded != 0 || ahmed.RewardsGiven != "0.000" {
+		ahmed.Rewarded != 0 || ahmed.RewardsGiven != "0.000" || ahmed.Payers != 0 || ahmed.CostPerPayer != "" {
 		t.Fatalf("creator stats %+v", ahmed)
 	}
 	if report.NoCampaign.Customers != 1 || report.Unanswered.Customers != 4 {

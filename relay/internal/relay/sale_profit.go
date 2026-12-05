@@ -128,16 +128,19 @@ func orderPurchases(ctx context.Context, store control.VoucherStore, orders []co
 
 // orderProfit is what a delivered order made: its total less what its cards
 // cost. The gateway fee the customer paid on top is Dafa's, in and out, and
-// is no part of it.
+// is no part of it; the part of Dafa's cut the company paid itself
+// (CustomerOrderAbsorbedFee) is, as it is in the books.
 func orderProfit(order control.CustomerOrder, purchases map[string]control.VoucherPurchase, rates *financeRates) saleProfit {
+	var profit saleProfit
 	if len(order.Bundle) > 0 {
-		return bundleProfit(order, purchases, rates)
+		profit = bundleProfit(order, purchases, rates)
+	} else if purchase, ok := purchases[order.PurchaseID]; ok && order.Status == control.CustomerOrderDelivered && !order.TestMode {
+		profit = saleProfitOf(order.Total, purchase, rates)
 	}
-	purchase, ok := purchases[order.PurchaseID]
-	if !ok || order.Status != control.CustomerOrderDelivered || order.TestMode {
-		return saleProfit{}
+	if absorbed := ratOf(control.CustomerOrderAbsorbedFee(order)); absorbed.Sign() > 0 && profit.Profit != "" {
+		profit.Profit = control.FormatWalletAmount(absorbed.Sub(ratOf(profit.Profit), absorbed))
 	}
-	return saleProfitOf(order.Total, purchase, rates)
+	return profit
 }
 
 // purchaseHour is the hour a purchase's cost was spent in, as the books

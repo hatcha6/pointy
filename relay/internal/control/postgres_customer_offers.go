@@ -109,7 +109,12 @@ WHERE offer_id = $1 AND status IN ('awaiting_payment', 'paid', 'fulfilling', 'de
 	if use.Spent, err = ParseWalletAmount(spent); err != nil {
 		return CustomerOrder{}, nil, err
 	}
-	total, discount, err := customerOfferTerms(offer, recipient, use, orderOfferLine(order), now)
+	var customer Customer
+	if err := tx.QueryRow(ctx, `SELECT created_at, repeat_phone FROM relay_customers WHERE id = $1`,
+		order.CustomerID).Scan(&customer.CreatedAt, &customer.RepeatPhone); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return CustomerOrder{}, nil, err
+	}
+	total, discount, err := customerOfferTerms(offer, recipient, customer, use, orderOfferLine(order), now)
 	if err != nil {
 		return CustomerOrder{}, nil, err
 	}
@@ -265,7 +270,11 @@ SELECT `+prefixColumns("f.", selectCustomerOfferColumns)+`, u.used, u.redeemed, 
 FROM relay_customer_offers f
 `+customerOfferUsesSQL+`
 WHERE f.active AND f.starts_at <= $2 AND (f.ends_at IS NULL OR f.ends_at > $2)
-	AND (f.audience = 'everyone' OR EXISTS (
+	AND ((f.audience = 'everyone' AND NOT EXISTS (
+		-- An account reopened on a known number after the offer started.
+		SELECT 1 FROM relay_customers c
+		WHERE c.id = $1 AND c.repeat_phone AND c.created_at > f.starts_at))
+	OR EXISTS (
 		SELECT 1 FROM relay_customer_offer_recipients r
 		WHERE r.offer_id = f.id AND r.customer_id = $1 AND NOT r.holdout))`,
 		customerID, now.UTC())
@@ -385,7 +394,7 @@ GROUP BY customer_id`, id)
 
 func (s *PostgresStore) CustomerFacts(ctx context.Context) ([]CustomerFact, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT c.id, c.created_at, c.deleted_at, c.blocked_at, coalesce(p.push, 0)
+SELECT c.id, c.created_at, c.deleted_at, c.blocked_at, coalesce(p.push, 0), c.repeat_phone
 FROM relay_customers c
 LEFT JOIN (
 	SELECT customer_id, count(*) AS push FROM relay_customer_sessions
@@ -399,7 +408,7 @@ ORDER BY c.id`, s.clock.Now().UTC())
 	facts := []CustomerFact{}
 	for rows.Next() {
 		var fact CustomerFact
-		if err := rows.Scan(&fact.ID, &fact.CreatedAt, &fact.DeletedAt, &fact.BlockedAt, &fact.PushDevices); err != nil {
+		if err := rows.Scan(&fact.ID, &fact.CreatedAt, &fact.DeletedAt, &fact.BlockedAt, &fact.PushDevices, &fact.RepeatPhone); err != nil {
 			return nil, err
 		}
 		fact.CreatedAt = fact.CreatedAt.UTC()
@@ -412,7 +421,7 @@ func (s *PostgresStore) CustomerOrderFacts(ctx context.Context) ([]CustomerOrder
 	rows, err := s.pool.Query(ctx, `
 SELECT o.id, o.customer_id, o.completed_at, o.channel, o.brand_key, (o.total - o.refunded)::text, o.discount::text, o.offer_id,
 	coalesce(p.supplier_cost, ''), coalesce(p.supplier_currency, ''),
-	coalesce(p.completed_at, p.created_at, o.completed_at)
+	coalesce(p.completed_at, p.created_at, o.completed_at), GREATEST(o.gateway_fee - o.fee, 0)::text
 FROM relay_customer_orders o
 LEFT JOIN relay_voucher_purchases p ON p.id = o.purchase_id AND o.purchase_id <> ''
 WHERE o.status = 'delivered' AND NOT o.test_mode AND NOT o.review AND o.completed_at IS NOT NULL
@@ -426,11 +435,12 @@ ORDER BY o.completed_at, o.id`)
 		var fact CustomerOrderFact
 		if err := rows.Scan(&fact.ID, &fact.CustomerID, &fact.CompletedAt, &fact.Channel, &fact.BrandKey,
 			&fact.Total, &fact.Discount, &fact.OfferID, &fact.SupplierCost, &fact.SupplierCurrency,
-			&fact.PurchaseAt); err != nil {
+			&fact.PurchaseAt, &fact.AbsorbedFee); err != nil {
 			return nil, err
 		}
 		fact.CompletedAt, fact.PurchaseAt = fact.CompletedAt.UTC(), fact.PurchaseAt.UTC()
 		fact.Total, fact.Discount = NormalizeWalletAmount(fact.Total), NormalizeWalletAmount(fact.Discount)
+		fact.AbsorbedFee = NormalizeWalletAmount(fact.AbsorbedFee)
 		facts = append(facts, fact)
 	}
 	return facts, rows.Err()

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"pointy/relay/internal/control"
 	"pointy/relay/internal/fcm"
@@ -27,6 +28,7 @@ import (
 //	DELETE /v1/customers/admin/customers/{id}
 //	GET    /v1/customers/admin/orders?status=&channel=&q=&customer=&limit=
 //	GET    /v1/customers/admin/orders/{id}                (with its reports)
+//	POST   /v1/customers/admin/orders/payment-errors?days= (read refusals back from Dafa)
 //	GET    /v1/customers/admin/reports?status=&limit=     (customer_order_reports.go)
 //	POST   /v1/customers/admin/reports/{id}/resolve       {reply}
 //	GET    /v1/customers/admin/notifications?customer=&limit=
@@ -87,6 +89,8 @@ func (s HTTPServer) handleCustomerAdminRoutes(w http.ResponseWriter, r *http.Req
 		s.handleCustomerAdminSignOut(w, r, store, parts[1], parts[3])
 	case route == "orders" && r.Method == http.MethodGet:
 		s.handleCustomerAdminOrders(w, r, store)
+	case route == "orders/payment-errors" && r.Method == http.MethodPost:
+		s.handleCustomerAdminPaymentErrors(w, r, store)
 	case len(parts) == 2 && parts[0] == "orders" && r.Method == http.MethodGet:
 		s.handleCustomerAdminOrder(w, r, store, parts[1])
 	case route == "reports" && r.Method == http.MethodGet:
@@ -436,6 +440,62 @@ func (s HTTPServer) handleCustomerAdminOrders(w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"orders": s.orderViews(r, store, orders)})
+}
+
+// handleCustomerAdminPaymentErrors reads back from Dafa the payments of the
+// orders that never got paid in the last `days` (default 30, at most 90) and
+// records each one's latest refusal (noteCustomerPaymentError). It only
+// reads: a payment found paid is left to the sweep, which settles it as
+// always. Answers how many were read and the refusals found.
+func (s HTTPServer) handleCustomerAdminPaymentErrors(w http.ResponseWriter, r *http.Request, store customerAdminStore) {
+	days := queryInt(r.URL.Query(), "days", 30, 90)
+	ctx := context.WithoutCancel(r.Context())
+	orders, err := store.ListCustomerOrders(ctx, control.CustomerOrderFilter{
+		CreatedAfter: s.clock().Now().Add(-time.Duration(days) * 24 * time.Hour),
+		Limit:        1000,
+	})
+	if err != nil {
+		s.customerInternalError(w, "customer orders failed", err)
+		return
+	}
+	type refusal struct {
+		OrderID string `json:"order_id"`
+		Method  string `json:"method"`
+		Channel string `json:"channel"`
+		Status  string `json:"status"`
+		Refusal string `json:"refusal"`
+	}
+	read, failed := 0, 0
+	refusals := []refusal{}
+	for _, order := range orders {
+		if order.PaymentID == "" || order.Review || order.LatePaid || order.PaidAt != nil {
+			continue
+		}
+		switch order.Status {
+		case control.CustomerOrderAwaitingPayment, control.CustomerOrderExpired,
+			control.CustomerOrderCancelled, control.CustomerOrderFailed:
+		default:
+			continue
+		}
+		callCtx, cancel := context.WithTimeout(ctx, s.Wallet.requestTimeout())
+		payment, err := s.Wallet.dafaClient().Payment(callCtx, order.PaymentID)
+		cancel()
+		if err != nil || payment.ID != order.PaymentID {
+			failed++
+			continue
+		}
+		read++
+		noted := s.noteCustomerPaymentError(ctx, store, order, payment, "operator_backfill")
+		if noted.PaymentError != "" {
+			refusals = append(refusals, refusal{
+				OrderID: order.ID, Method: order.Method, Channel: order.Channel,
+				Status: order.Status, Refusal: noted.PaymentError,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"days": days, "read": read, "failed": failed, "refusals": refusals,
+	})
 }
 
 func (s HTTPServer) handleCustomerAdminOrder(w http.ResponseWriter, r *http.Request, store customerAdminStore, id string) {

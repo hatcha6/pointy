@@ -180,9 +180,13 @@ func customerOfferUses(status string) bool {
 
 // customerOfferTerms checks that the offer may be used now by a recipient
 // with use of it so far, and prices the order: its total less the discount, and the discount.
-func customerOfferTerms(offer CustomerOffer, recipient bool, use CustomerOfferUse, line CustomerOfferLine, now time.Time) (*big.Rat, *big.Rat, error) {
+//
+// An offer for everyone is the customer's unless they reopened an account on
+// a known number after it started (Customer.TakesOfferFromStart): deleting
+// and signing up again never takes the same offer twice.
+func customerOfferTerms(offer CustomerOffer, recipient bool, customer Customer, use CustomerOfferUse, line CustomerOfferLine, now time.Time) (*big.Rat, *big.Rat, error) {
 	if offer.Audience == CustomerOfferForEveryone {
-		recipient = true
+		recipient = customer.TakesOfferFromStart(offer.StartsAt)
 	}
 	if !recipient || !offer.LiveAt(now) || offerUsesLeft(offer, use) <= 0 {
 		return nil, nil, ErrCustomerOfferUnavailable
@@ -437,7 +441,11 @@ func (s *FileStore) applyCustomerOfferLocked(order CustomerOrder, _ *big.Rat, no
 		return CustomerOrder{}, nil, ErrCustomerOfferUnavailable
 	}
 	use := offerUseCounts(s.customerOrdersLocked().Orders, offer.ID, order.CustomerID)
-	total, discount, err := customerOfferTerms(offer, s.isOfferRecipientLocked(offer.ID, order.CustomerID), use, orderOfferLine(order), now)
+	var customer Customer
+	if s.data.Customers != nil {
+		customer = s.data.Customers.Customers[order.CustomerID]
+	}
+	total, discount, err := customerOfferTerms(offer, s.isOfferRecipientLocked(offer.ID, order.CustomerID), customer, use, orderOfferLine(order), now)
 	if err != nil {
 		return CustomerOrder{}, nil, err
 	}
@@ -539,9 +547,20 @@ func (s *FileStore) CustomerOffersFor(_ context.Context, customerID string, now 
 	defer s.mu.Unlock()
 	data := s.customerOffersLocked()
 	orders := s.customerOrdersLocked().Orders
+	var customer Customer
+	if s.data.Customers != nil {
+		customer = s.data.Customers.Customers[customerID]
+	}
 	out := []CustomerOfferFor{}
 	for _, offer := range data.Offers {
-		if !offer.LiveAt(now) || (offer.Audience != CustomerOfferForEveryone && !s.isOfferRecipientLocked(offer.ID, customerID)) {
+		if !offer.LiveAt(now) {
+			continue
+		}
+		if offer.Audience == CustomerOfferForEveryone {
+			if !customer.TakesOfferFromStart(offer.StartsAt) {
+				continue
+			}
+		} else if !s.isOfferRecipientLocked(offer.ID, customerID) {
 			continue
 		}
 		if left := offerUsesLeft(offer, offerUseCounts(orders, offer.ID, customerID)); left > 0 {

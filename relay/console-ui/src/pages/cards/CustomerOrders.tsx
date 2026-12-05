@@ -93,7 +93,8 @@ export function OrderDialog({ order, onClose }: { order: CardOrder; onClose: () 
     ["خصم عرض", Number(order.discount) ? <Money value={order.discount} /> : "—"],
     ["من الرصيد", Number(order.credit_used) ? <Money value={order.credit_used} /> : "—"],
     ["عبر البوابة", Number(order.amount_due) ? <Money value={order.amount_due} /> : "—"],
-    ["رسوم البوابة", Number(order.fee) ? <Money value={order.fee} /> : "—"],
+    ["رسوم البوابة على الزبون", Number(order.fee) ? <Money value={order.fee} /> : "—"],
+    ["ما اقتطعته دفع", Number(order.gateway_fee) ? <Money value={order.gateway_fee} /> : "—"],
     ["طريقة الدفع", paidWith(order)],
     ["الدافع", order.payer_hint ? <bdi dir="ltr">{order.payer_hint}</bdi> : "—"],
     ["التطبيق", label(cardChannel, order.channel)],
@@ -123,6 +124,12 @@ export function OrderDialog({ order, onClose }: { order: CardOrder; onClose: () 
           </div>
         )}
       </dl>
+      {order.payment_error && (
+        <div className="notice warning" style={{ marginTop: 16 }}>
+          <p>سبب رفض آخر محاولة دفع، كما سجّلته «دفع»:</p>
+          <p className="mono" dir="ltr">{order.payment_error}</p>
+        </div>
+      )}
       {(order.error_code || order.error_detail || order.late_paid) && (
         <div className="notice warning" style={{ marginTop: 16 }}>
           {order.late_paid && <p>وصلت دفعته بعد إغلاق الطلب، فأُضيفت لرصيد الزبون.</p>}

@@ -42,9 +42,12 @@ Future<void> main() async {
     _opening(),
     dependencies.art?.prepareFirstScreen() ?? Future<void>.value(),
   ).wait;
+  // Read long before a brand page needs it: not worth a wait at launch.
+  unawaited(dependencies.recentCountries.load());
   // A campaign code an earlier run could not hand over goes now.
   unawaited(dependencies.attribution.flush());
   followCustomer(dependencies);
+  dependencies.frames.start();
   // Not waited on: a tapped notification's link waits in the inbox.
   unawaited(dependencies.push.start(dependencies.links));
   followPushToken(dependencies);

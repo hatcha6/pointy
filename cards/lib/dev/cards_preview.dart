@@ -2,6 +2,7 @@
 // entrypoint, never imported by lib/main.dart, so it does not ship.
 //
 //   make cards-preview, then ?screen=board | home | brand | brand-itunes |
+//   brand-countries | brand-countries-few | brand-countries-mid | country-sheet |
 //   sign-in | sign-in-code | checkout | wallet-code | preparing |
 //   preparing-play | preparing-slow | refunded | reveal | my-cards | account | signed-out |
 //   notice | splash | payment-page (&url=) ; top-ups by ID: topup (a game the relay looks up) |
@@ -46,6 +47,8 @@ import '../src/design/cards_theme.dart';
 import '../src/design/cards_tokens.dart';
 import '../src/features/card_payment/payment_page_view.dart';
 import '../src/features/brand/brand_page.dart';
+import '../src/features/brand/country_choice.dart';
+import '../src/features/brand/country_sheet.dart';
 import '../src/features/esim/esim_banner_art.dart';
 import '../src/shared/card_art.dart';
 import '../src/shared/esim_card_art.dart';
@@ -818,6 +821,30 @@ class PreviewSurface extends StatelessWidget {
       'account' => const CardsShell(initialTab: 2),
       'brand' => BrandPage(brand: _libyana),
       'brand-itunes' => BrandPage(brand: _itunes),
+      // A store sold in many countries: the chosen one, quick picks and
+      // «عرض جميع الدول»; -few has three (chips), -mid eight (a sheet with
+      // no search); country-sheet opens the searchable sheet over it.
+      'brand-countries' => _AfterShelf(
+        child: BrandPage(brand: fixtureStoreBrand(soldOut: const {'IT', 'JP'})),
+      ),
+      'brand-countries-few' => _AfterShelf(
+        child: BrandPage(
+          brand: fixtureStoreBrand(countries: const ['US', 'SA', 'TR']),
+        ),
+      ),
+      'brand-countries-mid' => _AfterShelf(
+        child: _CountrySheetHost(
+          brand: fixtureStoreBrand(
+            countries: const ['US', 'GB', 'SA', 'AE', 'TR', 'DE', 'FR', 'EG'],
+          ),
+        ),
+      ),
+      'country-sheet' => _AfterShelf(
+        child: _CountrySheetHost(
+          brand: fixtureStoreBrand(soldOut: const {'IT', 'JP'}),
+          query: _param('q', ''),
+        ),
+      ),
       'topup' || 'topup-saved' => BrandPage(brand: _topUp(0)),
       'topup-zone' => BrandPage(brand: _topUp(1)),
       'topup-server' => BrandPage(brand: _topUp(2)),
@@ -1050,6 +1077,82 @@ class PreviewSurface extends StatelessWidget {
       _ => const CardsShell(),
     };
   }
+}
+
+/// [child] once the shelf is read: a page opened straight from the preview
+/// would otherwise name its countries by code, as no app path ever shows.
+class _AfterShelf extends StatefulWidget {
+  const _AfterShelf({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_AfterShelf> createState() => _AfterShelfState();
+}
+
+class _AfterShelfState extends State<_AfterShelf> {
+  bool _ready = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    CardsScope.of(context).catalog.refresh().whenComplete(() {
+      if (mounted) {
+        setState(() => _ready = true);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _ready ? widget.child : const SizedBox.shrink();
+}
+
+/// A brand's page with its country sheet open over it (and searching for
+/// [query], when given).
+class _CountrySheetHost extends StatefulWidget {
+  const _CountrySheetHost({required this.brand, this.query = ''});
+
+  final CardBrand brand;
+  final String query;
+
+  @override
+  State<_CountrySheetHost> createState() => _CountrySheetHostState();
+}
+
+class _CountrySheetHostState extends State<_CountrySheetHost> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final catalog = CardsScope.of(context).catalog;
+      final codes = <String>{for (final i in widget.brand.items) i.country};
+      await showModalBottomSheet<String>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (_) => CountrySheet(
+          options: [
+            for (final code in codes)
+              CountryOption(
+                code: code,
+                name: catalog.countryName(code),
+                flag: catalog.countryFlag(code),
+                available: widget.brand.items.any(
+                  (i) => i.country == code && i.available,
+                ),
+              ),
+          ],
+          selected: widget.brand.openingCountry,
+          recent: const ['HR', 'DE'],
+          initialQuery: widget.query,
+        ),
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => BrandPage(brand: widget.brand);
 }
 
 class _SheetHost extends StatefulWidget {

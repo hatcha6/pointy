@@ -95,7 +95,28 @@ export function Campaigns() {
     },
     { key: "customers", header: "زبائن جدد", align: "end", cell: (c) => count(c.customers) },
     { key: "buyers", header: "اشتروا", align: "end", cell: (c) => buyersOf(c) },
+    {
+      key: "payers",
+      header: "دفعوا من جيبهم",
+      align: "end",
+      cell: (c) => <Stacked title={count(c.payers)} sub={<Money value={c.paid} />} />,
+    },
     { key: "spent", header: "اشتروا بـ", align: "end", mobile: "trailing", cell: (c) => <Money value={c.spent} /> },
+    {
+      key: "cost",
+      header: "تكلفة الزبون الدافع",
+      align: "end",
+      cell: (c) => {
+        const cost = Number(c.ad_cost);
+        if (!cost && !Number(c.rewards_given)) return <span className="muted">—</span>;
+        return (
+          <Stacked
+            title={c.cost_per_payer ? <Money value={c.cost_per_payer} /> : <span className="muted">لم يدفع أحد بعد</span>}
+            sub={cost ? <>الإعلان <Money value={c.ad_cost} /></> : undefined}
+          />
+        );
+      },
+    },
     {
       key: "reward",
       header: "المكافأة",
@@ -151,6 +172,7 @@ export function Campaigns() {
     { key: "answer", header: "الجواب", mobile: "title", cell: (a) => (a.key ? a.name : <span className="muted">{a.name}</span>) },
     { key: "customers", header: "زبائن", align: "end", mobile: "subtitle", cell: (a) => count(a.customers) },
     { key: "buyers", header: "اشتروا", align: "end", cell: (a) => buyersOf(a) },
+    { key: "payers", header: "دفعوا من جيبهم", align: "end", cell: (a) => count(a.payers) },
     { key: "spent", header: "اشتروا بـ", align: "end", mobile: "trailing", cell: (a) => <Money value={a.spent} /> },
   ];
 
@@ -222,6 +244,7 @@ type Draft = {
   reward_limit: string;
   /** YYYY-MM-DD, the last day it pays; "" for no end. */
   reward_until: string;
+  ad_cost: string;
 };
 
 /** A year from today: a flyer on a wall keeps naming its customers for good, but pays them a year. */
@@ -241,6 +264,7 @@ const emptyDraft = (): Draft => ({
   reward: "",
   reward_limit: "",
   reward_until: aYearFromNow(),
+  ad_cost: "",
 });
 
 /** The last day a stored end still pays: the relay keeps the next midnight. */
@@ -261,6 +285,7 @@ function draftOf(c: CardCampaign): Draft {
     reward: Number(c.reward) ? String(Number(c.reward)) : "",
     reward_limit: c.reward_limit ? String(c.reward_limit) : "",
     reward_until: lastPayingDay(c.reward_until),
+    ad_cost: Number(c.ad_cost) ? String(Number(c.ad_cost)) : "",
   };
 }
 
@@ -305,7 +330,8 @@ function CampaignDialog({ campaign, onClose }: { campaign: CardCampaign | "new" 
   const set = (patch: Partial<Draft>) => setDraft({ ...draft, ...patch });
   const reward = Number(draft.reward) || 0;
   const rewardValid = draft.reward === "" || (/^\d+(\.\d{1,3})?$/.test(draft.reward) && reward <= 100);
-  const ready = !!draft.name.trim() && draft.code.length >= 3 && rewardValid;
+  const adCostValid = draft.ad_cost === "" || /^\d+(\.\d{1,3})?$/.test(draft.ad_cost);
+  const ready = !!draft.name.trim() && draft.code.length >= 3 && rewardValid && adCostValid;
   const limit = Number(draft.reward_limit) || 0;
 
   async function submit() {
@@ -317,6 +343,7 @@ function CampaignDialog({ campaign, onClose }: { campaign: CardCampaign | "new" 
       reward: draft.reward || "0",
       reward_limit: limit,
       reward_until: reward ? draft.reward_until : "",
+      ad_cost: draft.ad_cost || "0",
     };
     const result = existing
       ? await save.run("PATCH", `/v1/customers/admin/campaigns/${existing.id}`, body)
@@ -403,6 +430,23 @@ function CampaignDialog({ campaign, onClose }: { campaign: CardCampaign | "new" 
         </Field>
         <Field label="يفتح على" help="الصفحة التي يفتحها الرابط في التطبيق أو الموقع.">
           <Combobox value={draft.landing} onChange={(landing) => set({ landing: landing || "/" })} options={landings} placeholder="الرئيسية" />
+        </Field>
+
+        <Field
+          label="ما كلّفته الحملة حتى الآن (د.ل)"
+          htmlFor="campaign-ad-cost"
+          error={adCostValid ? null : "رقم بالدينار، حتى ثلاث خانات عشرية."}
+          help="ما دفعته للإعلان أو لصانع المحتوى بالدينار. حدّثه كلما زاد الصرف لترى تكلفة كل زبون دفع."
+        >
+          <input
+            id="campaign-ad-cost"
+            className="input"
+            inputMode="decimal"
+            dir="ltr"
+            value={draft.ad_cost}
+            onChange={(e) => set({ ad_cost: e.target.value.replace(/[^\d.]/g, "") })}
+            placeholder="0"
+          />
         </Field>
 
         <Field

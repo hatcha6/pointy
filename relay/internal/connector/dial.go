@@ -70,7 +70,11 @@ func (c Client) dial(ctx context.Context, endpoint Endpoint, header http.Header)
 	// The same client certificate and the same server name on every
 	// transport: the relay's connector certificate doesn't change with the
 	// address it was reached on.
-	tlsConn := tls.Client(raw, c.TLSConfig)
+	tlsConfig := c.TLSConfig
+	if c.TLSConfigSource != nil {
+		tlsConfig = c.TLSConfigSource()
+	}
+	tlsConn := tls.Client(raw, tlsConfig)
 	handshakeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if err := tlsConn.HandshakeContext(handshakeCtx); err != nil {

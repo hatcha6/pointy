@@ -57,6 +57,10 @@ type Client struct {
 	// A wss:// address adds the balancer's TLS outside it; it never replaces it.
 	UseTLS    bool
 	TLSConfig *tls.Config
+	// TLSConfigSource, when set, is read at every dial instead of TLSConfig,
+	// so a certificate renewed while the connector runs is used by the next
+	// tunnel without a restart.
+	TLSConfigSource func() *tls.Config
 	// KeepaliveInterval is how often the connector pings the relay, and
 	// DeadTunnelTimeout how long the relay may stay silent before the tunnel
 	// is declared dead and redialled. Zero means the defaults below.

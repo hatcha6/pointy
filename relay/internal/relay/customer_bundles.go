@@ -463,7 +463,10 @@ func (s HTTPServer) evaluateBundleOn(shelf bundleShelf, mobile string, bundle co
 					cv.Warnings = append(cv.Warnings, "التوفير يساوي سعر البطاقات أو يزيد عليه")
 				}
 				if costKnown {
+					// Paid through Dafa, the part of its cut the customer
+					// does not pay on top comes out of what we make.
 					margin := new(big.Rat).Sub(price, cost)
+					margin.Sub(margin, control.CustomerAbsorbedFeeOn(price, s.Wallet.customerFeePercentSetting(), s.Wallet.FeePercent))
 					cv.Cost, cv.Margin = control.FormatWalletAmount(cost), control.FormatWalletAmount(margin)
 					if price.Sign() > 0 {
 						percent := new(big.Rat).Mul(new(big.Rat).Quo(margin, price), big.NewRat(100, 1))

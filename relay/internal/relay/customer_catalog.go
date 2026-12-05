@@ -487,7 +487,7 @@ func (s HTTPServer) handleCustomerPaymentMethods(w http.ResponseWriter, _ *http.
 		// through Dafa is grossed up so the gateway's share is covered
 		// (control.CustomerOrderCharge); the order's own figure is the one
 		// charged.
-		"fee_percent": s.Wallet.feePercent().FloatString(2),
+		"fee_percent": s.Wallet.customerFeePercent().FloatString(2),
 		"test_mode":   s.Wallet.TestMode && len(methods) > 0,
 	})
 }

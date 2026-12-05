@@ -10,12 +10,13 @@ import (
 
 var _ CustomerStore = (*PostgresStore)(nil)
 
-const selectCustomerColumns = `id, coalesce(phone, ''), created_at, last_sign_in_at, deleted_at, blocked_at, blocked_reason`
+const selectCustomerColumns = `id, coalesce(phone, ''), created_at, last_sign_in_at, deleted_at, blocked_at, blocked_reason,
+	repeat_phone`
 
 func scanCustomer(row pgx.Row) (Customer, error) {
 	var customer Customer
 	if err := row.Scan(&customer.ID, &customer.Phone, &customer.CreatedAt, &customer.LastSignInAt, &customer.DeletedAt,
-		&customer.BlockedAt, &customer.BlockedReason); err != nil {
+		&customer.BlockedAt, &customer.BlockedReason, &customer.RepeatPhone); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Customer{}, ErrCustomerNotFound
 		}
@@ -70,10 +71,10 @@ func lockCustomerOTPTx(ctx context.Context, tx pgx.Tx, phone string) (customerOT
 	otp := customerOTP{Phone: phone}
 	var sentAt, expiresAt, usedAt *time.Time
 	err := tx.QueryRow(ctx,
-		`SELECT code_hash, attempts, sent_at, expires_at, day, sends, used_hash, used_device, used_at
+		`SELECT code_hash, attempts, sent_at, expires_at, day, sends, used_hash, used_device, used_at, had_account
 		FROM relay_customer_otps WHERE phone = $1 FOR UPDATE`, phone,
 	).Scan(&otp.CodeHash, &otp.Attempts, &sentAt, &expiresAt, &otp.Day, &otp.Sends,
-		&otp.UsedHash, &otp.UsedDevice, &usedAt)
+		&otp.UsedHash, &otp.UsedDevice, &usedAt, &otp.HadAccount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return otp, false, nil
 	}
@@ -105,8 +106,8 @@ func writeCustomerOTPTx(ctx context.Context, tx pgx.Tx, otp customerOTP) error {
 	}
 	_, err := tx.Exec(ctx,
 		`INSERT INTO relay_customer_otps (phone, code_hash, attempts, sent_at, expires_at, day, sends,
-			used_hash, used_device, used_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			used_hash, used_device, used_at, had_account)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT (phone) DO UPDATE SET
 			code_hash = EXCLUDED.code_hash,
 			attempts = EXCLUDED.attempts,
@@ -116,9 +117,10 @@ func writeCustomerOTPTx(ctx context.Context, tx pgx.Tx, otp customerOTP) error {
 			sends = EXCLUDED.sends,
 			used_hash = EXCLUDED.used_hash,
 			used_device = EXCLUDED.used_device,
-			used_at = EXCLUDED.used_at`,
+			used_at = EXCLUDED.used_at,
+			had_account = relay_customer_otps.had_account OR EXCLUDED.had_account`,
 		otp.Phone, otp.CodeHash, otp.Attempts, sentAt, expiresAt, otp.Day, otp.Sends,
-		otp.UsedHash, otp.UsedDevice, usedAt,
+		otp.UsedHash, otp.UsedDevice, usedAt, otp.HadAccount,
 	)
 	return err
 }
@@ -181,6 +183,10 @@ func (s *PostgresStore) VerifyCustomerOTP(ctx context.Context, phone, codeHash, 
 	}
 	now := s.clock.Now().UTC()
 	next, verdict := otp.verify(codeHash, device, maxAttempts, now)
+	repeat := otp.HadAccount
+	if verdict == nil {
+		next.HadAccount = true
+	}
 	if err := writeCustomerOTPTx(ctx, tx, next); err != nil {
 		return Customer{}, false, err
 	}
@@ -203,8 +209,8 @@ func (s *PostgresStore) VerifyCustomerOTP(ctx context.Context, phone, codeHash, 
 			return Customer{}, false, idErr
 		}
 		customer, err = scanCustomer(tx.QueryRow(ctx,
-			`INSERT INTO relay_customers (id, phone, created_at, last_sign_in_at)
-			VALUES ($1, $2, $3, $3) RETURNING `+selectCustomerColumns, id, phone, now))
+			`INSERT INTO relay_customers (id, phone, created_at, last_sign_in_at, repeat_phone)
+			VALUES ($1, $2, $3, $3, $4) RETURNING `+selectCustomerColumns, id, phone, now, repeat))
 		created = true
 	}
 	if err != nil {
@@ -436,8 +442,9 @@ func (s *PostgresStore) DeleteCustomer(ctx context.Context, customerID string) e
 	); err != nil {
 		return err
 	}
-	// Keep the code row: its daily count still guards the number.
-	if _, err := tx.Exec(ctx, `UPDATE relay_customer_otps SET code_hash = '' WHERE phone = $1`, phone); err != nil {
+	// Keep the code row: its daily count still guards the number, and it
+	// remembers the number had an account (a new one on it is not new).
+	if _, err := tx.Exec(ctx, `UPDATE relay_customer_otps SET code_hash = '', had_account = true WHERE phone = $1`, phone); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM relay_customer_sessions WHERE customer_id = $1`, customerID); err != nil {

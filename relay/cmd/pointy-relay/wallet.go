@@ -33,10 +33,13 @@ type walletSettings struct {
 	MaxTopUp           string
 	QuickAmounts       string
 	// FeePercent is the share of a Dafa top-up kept out of the credit.
-	FeePercent     string
-	TopUpTTL       time.Duration
-	TopUpRateLimit string
-	RequestTimeout time.Duration
+	FeePercent string
+	// CustomerFeePercent is the share added on top of a «دفتر كروت» order's
+	// Dafa payment; empty follows FeePercent.
+	CustomerFeePercent string
+	TopUpTTL           time.Duration
+	TopUpRateLimit     string
+	RequestTimeout     time.Duration
 	// LegacyPlutu says a Plutu credential is still in the environment.
 	LegacyPlutu bool
 	// RemoteAccessPrice and AIPrice are what one PlanDays-long period of each
@@ -129,6 +132,15 @@ func buildWalletConfig(settings walletSettings) (relayserver.WalletConfig, []str
 		}
 		feePercent = raw
 	}
+	customerFeePercent := ""
+	if raw := strings.TrimSpace(settings.CustomerFeePercent); raw != "" {
+		parsed, err := control.ParseWalletAmount(raw)
+		if err != nil || parsed.Sign() < 0 || parsed.Cmp(big.NewRat(100, 1)) >= 0 {
+			return relayserver.WalletConfig{}, nil, fmt.Errorf(
+				"POINTY_RELAY_CUSTOMER_DAFA_FEE_PERCENT must be a percent from 0 to below 100, got %q", settings.CustomerFeePercent)
+		}
+		customerFeePercent = raw
+	}
 	rate, err := ratelimit.ParsePolicy(settings.TopUpRateLimit)
 	if err != nil {
 		return relayserver.WalletConfig{}, nil, fmt.Errorf("POINTY_RELAY_WALLET_TOPUP_RATE_LIMIT: %w", err)
@@ -178,6 +190,7 @@ func buildWalletConfig(settings walletSettings) (relayserver.WalletConfig, []str
 		MaxTopUp:           maximum.FloatString(2),
 		QuickAmounts:       quickAmounts,
 		FeePercent:         feePercent,
+		CustomerFeePercent: customerFeePercent,
 		TopUpTTL:           settings.TopUpTTL,
 		TopUpRateLimit:     rate,
 		RequestTimeout:     settings.RequestTimeout,

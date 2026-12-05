@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -116,6 +117,49 @@ func runMoamalatStatus(args []string) error {
 		}
 		fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%d\t%s\n",
 			shop, row.MID, state, dashIfEmpty(row.LastOKAt), row.Failures, dashIfEmpty(detail))
+	}
+	return writer.Flush()
+}
+
+// runCardRefusals reads back from Dafa why «دفتر كروت» payments of the last
+// days were refused (POST /v1/customers/admin/orders/payment-errors), records
+// each on its order, and prints them.
+func runCardRefusals(args []string) error {
+	flags := flag.NewFlagSet("card-refusals", flag.ExitOnError)
+	admin := registerAdminControlFlags(flags)
+	days := flags.Int("days", 30, "how many days back to read (at most 90)")
+	asJSON := flags.Bool("json", false, "print the raw JSON response")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	raw, err := admin.requestJSON(http.MethodPost, "/v1/customers/admin/orders/payment-errors",
+		url.Values{"days": {fmt.Sprint(*days)}}, nil)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printRawJSON(raw)
+	}
+	var response struct {
+		Read     int `json:"read"`
+		Failed   int `json:"failed"`
+		Refusals []struct {
+			OrderID string `json:"order_id"`
+			Method  string `json:"method"`
+			Channel string `json:"channel"`
+			Status  string `json:"status"`
+			Refusal string `json:"refusal"`
+		} `json:"refusals"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return err
+	}
+	fmt.Printf("Read %d unpaid payments back from Dafa (%d could not be read); %d carry a refusal.\n",
+		response.Read, response.Failed, len(response.Refusals))
+	writer := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(writer, "ORDER\tMETHOD\tCHANNEL\tSTATUS\tREFUSAL")
+	for _, row := range response.Refusals {
+		fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\n", row.OrderID, row.Method, row.Channel, row.Status, row.Refusal)
 	}
 	return writer.Flush()
 }

@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'config.dart';
 import 'core/analytics/analytics.dart';
+import 'core/analytics/frame_watch.dart';
 import 'core/esim/esim_device.dart';
 import 'core/push/push.dart';
 import 'data/accounts/saved_accounts.dart';
@@ -17,6 +18,7 @@ import 'data/repositories/orders_repository.dart';
 import 'features/offers/offers_model.dart';
 import 'data/session/session_store.dart';
 import 'data/settings/app_settings.dart';
+import 'data/settings/recent_countries.dart';
 import 'data/vault/card_vault.dart';
 import 'data/vault/code_vault.dart';
 import 'data/vault/esim_vault.dart';
@@ -116,6 +118,7 @@ class CardsDependencies {
       cards.clear,
       payments.clear,
       accounts.clear,
+      recentCountries.clear,
       esim.clearKept,
       orders.clearKept,
     ]) {
@@ -245,11 +248,19 @@ class CardsDependencies {
   /// Product analytics and feature flags (PostHog), or nothing.
   final Analytics analytics;
 
+  /// Where frames drop on this phone, sent with [analytics].
+  late final FrameWatch frames = FrameWatch(analytics);
+
   /// Notifications (Firebase Cloud Messaging), or nothing.
   final Push push;
 
   /// The accounts top-ups went to from this phone, offered again.
   final SavedAccounts accounts;
+
+  /// The countries cards were last chosen for, offered first again.
+  late final RecentCountries recentCountries = RecentCountries(
+    preferences: preferences,
+  );
 
   /// Small per-device choices (the last payment method). Null in tests.
   final SharedPreferencesAsync? preferences;

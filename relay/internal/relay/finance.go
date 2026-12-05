@@ -329,8 +329,15 @@ func (b *financeBook) addTracked(months []control.FinanceTrackedMonth) {
 		fees := ratOf(month.TopUpFees)
 		b.add(month.Month, control.FinanceIncome, "tracked:topup_fee", fees)
 		b.add(month.Month, control.FinanceExpense, "tracked:gateway_fee", new(big.Rat).Set(fees))
+		// When the company pays Dafa's cut on a card-app order instead of the
+		// customer, nothing is charged against it: a cost of the cards app.
+		b.add(month.Month, control.FinanceExpense, "tracked:"+financeCardsAppGatewayFee, ratOf(month.AbsorbedGatewayFees))
 	}
 }
+
+// financeCardsAppGatewayFee is the book's key for Dafa's cut of «دفتر كروت»
+// payments that the customer did not pay on top: the company paid it.
+const financeCardsAppGatewayFee = "cards_app_gateway_fee"
 
 // financeCardsAppCost is the book's key for what «دفتر كروت» customers'
 // cards cost the company: the cards_app service's own cost.

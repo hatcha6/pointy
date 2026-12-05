@@ -136,6 +136,47 @@
   "@chooseCountry": {
     "description": "Brand page: heading above the country and region chips."
   },
+  "countryMostChosen": "الأكثر اختياراً",
+  "@countryMostChosen": {
+    "description": "Brand page and country picker: heading above the popular countries."
+  },
+  "countryRecent": "آخر اختياراتك",
+  "@countryRecent": {
+    "description": "Country picker: heading above the countries this buyer chose before."
+  },
+  "countryShowAll": "عرض جميع الدول ({count})",
+  "@countryShowAll": {
+    "description": "Brand page: opens the full country picker; count is how many countries the card is sold in.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "countrySelected": "الدولة المحددة",
+  "@countrySelected": {
+    "description": "Brand page: caption under the chosen country's name."
+  },
+  "countryChange": "تغيير",
+  "@countryChange": {
+    "description": "Brand page: opens the country picker to change the chosen country."
+  },
+  "countryPickerTitle": "اختر الدولة",
+  "@countryPickerTitle": {
+    "description": "Country picker sheet: title."
+  },
+  "countrySearchHint": "ابحث بالعربية أو الإنجليزية أو الرمز",
+  "@countrySearchHint": {
+    "description": "Country picker: search field hint; Arabic names, English names and ISO codes all work."
+  },
+  "countryAll": "جميع الدول",
+  "@countryAll": {
+    "description": "Country picker: heading above the full alphabetical list."
+  },
+  "countryNoMatch": "لا توجد دولة بهذا الاسم",
+  "@countryNoMatch": {
+    "description": "Country picker: no country matches the search."
+  },
   "chooseCurrency": "العملة",
   "@chooseCurrency": {
     "description": "Brand page: heading above the currency chips of a card sold in several currencies."

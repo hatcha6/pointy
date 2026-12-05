@@ -255,6 +255,14 @@ var usageSections = []usageSection{
                  at risk, or waiting for the shop to re-link. Stop it fleet-wide with
                  "pointy-relay integrations disable moamalat --reason ...".`,
 	},
+	{
+		name:     "card-refusals",
+		synopsis: []string{"pointy-relay card-refusals [--days 30] [--json]"},
+		detail: `  card-refusals  Read back from Dafa every «دفتر كروت» payment of the last days that was
+                 never paid, keep each one's latest refusal (Dafa's last_error: code, fault
+                 and the bank's words) on its order, and print them. Only reads: a payment
+                 found paid is left to the sweep.`,
+	},
 }
 
 const adminAPIUsageNote = `Admin API commands read POINTY_RELAY_CONTROL_URL and POINTY_RELAY_ADMIN_TOKEN

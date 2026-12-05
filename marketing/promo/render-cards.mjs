@@ -20,9 +20,11 @@ if (only !== 'reels') {
   }
 }
 if (only !== 'stills') {
-  for (const [f, slug] of FORMATS) {
-    const out = `out/cards/film-purchase-${slug}.mp4`;
-    execFileSync('npx', ['remotion', 'render', `CardsFilm${f}`, out, '--codec=h264', '--log=error'], {stdio: 'inherit'});
-    console.log(`✓  ${out}`);
+  for (const [id, name] of [['CardsPenCall', 'pen-call'], ['CardsPenCold', 'pen-cold'], ['CardsPenGift', 'pen-gift'], ['CardsFilm', 'purchase']]) {
+    for (const [f, slug] of FORMATS) {
+      const out = `out/cards/film-${name}-${slug}.mp4`;
+      execFileSync('npx', ['remotion', 'render', `${id}${f}`, out, '--codec=h264', '--crf=16', '--log=error'], {stdio: 'inherit'});
+      console.log(`✓  ${out}`);
+    }
   }
 }

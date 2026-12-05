@@ -280,3 +280,20 @@ func shopVoucherBalances(store control.InstallationStore) func(context.Context) 
 		return totals.WalletAccountTotal(ctx, control.WalletAccountVouchers)
 	}
 }
+
+// nodeLostAlert tells the company a relay node died or froze: the platform
+// does not restart it, and nothing else notices until the last node goes and
+// the site is down. Every survivor sends it, so a three-node fleet hears twice.
+func nodeLostAlert(notifier *alerts.Ntfy) func(relayserver.NodeInfo, int) {
+	if notifier == nil {
+		return nil
+	}
+	return func(lost relayserver.NodeInfo, remaining int) {
+		notifier.Send(alerts.Message{
+			Title:    "Relay node stopped",
+			Body:     fmt.Sprintf("%s stopped answering without shutting down (last seen %s UTC). %d node(s) still serving. Restart it in JPaaS.", lost.NodeID, lost.UpdatedAt.UTC().Format("15:04:05"), remaining),
+			Priority: 5,
+			Tags:     []string{"rotating_light"},
+		})
+	}
+}

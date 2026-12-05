@@ -53,6 +53,8 @@ export type CardOrder = {
   credit_used: string;
   amount_due: string;
   fee: string;
+  /** What Dafa kept of the payment; empty on orders from before it was recorded. */
+  gateway_fee?: string;
   /** What a segment offer (offer_id) took off total. */
   discount?: string;
   offer_id?: string;
@@ -64,6 +66,9 @@ export type CardOrder = {
   status: string;
   error_code?: string;
   error_detail?: string;
+  /** Dafa's latest refusal on the payment: code · fault · the bank's words. */
+  payment_error?: string;
+  payment_error_at?: string;
   purchase_id?: string;
   late_paid?: boolean;
   test_mode: boolean;
@@ -256,7 +261,15 @@ export function libyanPhone(stored: string | undefined): string {
 }
 
 /** Customers a campaign or an answer brought, and what they bought. */
-export type CardAcquisition = { customers: number; buyers: number; spent: string };
+export type CardAcquisition = {
+  customers: number;
+  buyers: number;
+  spent: string;
+  /** Customers with a delivered card paid with money through Dafa (not credit alone): what an ad is judged by. */
+  payers: number;
+  /** What Dafa collected for those cards, fees left out. */
+  paid: string;
+};
 
 export type CardCampaignKind = "ad" | "creator" | "billboard" | "flyer" | "referral" | "other";
 
@@ -276,6 +289,10 @@ export type CardCampaign = CardAcquisition & {
   reward_until?: string;
   rewarded: number;
   rewards_given: string;
+  /** What it cost so far (ad spend, a creator's fee), typed in by the operator. */
+  ad_cost: string;
+  /** (ad_cost + rewards_given) ÷ payers; absent when it cost nothing or nobody paid yet. */
+  cost_per_payer?: string;
   created_by?: string;
   created_at: string;
   updated_at: string;

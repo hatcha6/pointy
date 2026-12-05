@@ -43,9 +43,14 @@ const R: React.FC<{y: number; right?: number; children: React.ReactNode}> = ({y,
   </div>
 );
 
+/** The status-bar clock. The pen film sets it to the small hours. */
+export const Clock = React.createContext('9:41');
+
 const StatusBar: React.FC<{dim?: boolean}> = ({dim}) => (
   <div style={{position: 'absolute', top: 18, left: 36, right: 32, display: 'flex', justifyContent: 'space-between', zIndex: 5, opacity: dim ? 0.55 : 1}}>
-    <span style={{fontFamily: '-apple-system, system-ui', fontSize: 16, fontWeight: 600, color: brand.ink}}>9:41</span>
+    <span style={{fontFamily: '-apple-system, system-ui', fontSize: 16, fontWeight: 600, color: brand.ink}}>
+      <Clock.Consumer>{(t) => t}</Clock.Consumer>
+    </span>
     <span style={{display: 'flex', gap: 6, alignItems: 'center'}}>
       {[6, 9, 12, 15].map((h) => (
         <span key={h} style={{width: 3.5, height: h, background: brand.ink, borderRadius: 1, alignSelf: 'flex-end'}} />
@@ -463,7 +468,7 @@ export const CheckoutSheet: React.FC<{
 
 // --- Reveal -------------------------------------------------------------------
 
-export const REVEAL_TAP = {copy: {x: 340, y: 572}} as const;
+export const REVEAL_TAP = {copy: {x: 340, y: 572}, gift: {x: 160, y: 572}} as const;
 export const CODE = '4827 1930 5561 2208';
 
 const Action: React.FC<{x: number; label: string; primary?: boolean; press?: number; d: string}> = ({x, label, primary, press = 0, d}) => (
@@ -488,10 +493,11 @@ const Action: React.FC<{x: number; label: string; primary?: boolean; press?: num
   </Abs>
 );
 
-export const RevealScreen: React.FC<{check: number; flip: number; pressCopy?: number; toast?: number}> = ({
+export const RevealScreen: React.FC<{check: number; flip: number; pressCopy?: number; pressGift?: number; toast?: number}> = ({
   check,
   flip,
   pressCopy = 0,
+  pressGift = 0,
   toast = 0,
 }) => {
   // flip: 0 = card art facing, 1 = the code facing. Swap faces at the midpoint.
@@ -558,7 +564,7 @@ export const RevealScreen: React.FC<{check: number; flip: number; pressCopy?: nu
       <div style={{opacity: back ? 1 : 0.3}}>
         <Action x={340} label="نسخ" primary press={pressCopy} d="M9 9h10v10H9zM5 15V5h10" />
         <Action x={250} label="رمز QR" d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2z" />
-        <Action x={160} label="أرسلها هدية" d="M4 10h16v10H4zM3 7h18v3H3zM12 7v13M12 7s-3-4-5-2 2 2 5 2zm0 0s3-4 5-2-2 2-5 2" />
+        <Action x={160} label="أرسلها هدية" press={pressGift} d="M4 10h16v10H4zM3 7h18v3H3zM12 7v13M12 7s-3-4-5-2 2 2 5 2zm0 0s3-4 5-2-2 2-5 2" />
         <Action x={70} label="تحديد كمستخدم" d="M5 12.5l4.5 4.5L19 7.5" />
       </div>
       <Abs x={20} y={640} w={390} h={78} style={{background: '#fff', borderRadius: 18, border: `1px solid ${brand.line}`, padding: '14px 18px', boxSizing: 'border-box'}}>

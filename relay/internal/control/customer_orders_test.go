@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"errors"
+	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,6 +21,7 @@ func TestFileStoreCustomerOrders(t *testing.T) {
 	exerciseCustomerOrderStore(t, store, store, clock)
 	exerciseReviewOrderFlag(t, store, store)
 	exerciseOrderAccount(t, store, store)
+	exerciseOrderPaymentError(t, store, store)
 }
 
 func TestCachedStoreKeepsCustomerOrderCapability(t *testing.T) {
@@ -59,6 +61,48 @@ func TestPostgresStoreCustomerOrders(t *testing.T) {
 	exerciseCustomerOrderStore(t, store, store, clock)
 	exerciseReviewOrderFlag(t, store, store)
 	exerciseOrderAccount(t, store, store)
+	exerciseOrderPaymentError(t, store, store)
+}
+
+// exerciseOrderPaymentError: a refusal is kept apart from the order's own
+// state, on any status, and only a different one replaces it.
+func exerciseOrderPaymentError(t *testing.T, customers CustomerStore, store CustomerOrderStore) {
+	t.Helper()
+	ctx := context.Background()
+	phone := "218910000077"
+	if _, err := customers.IssueCustomerOTP(ctx, CustomerOTPRequest{Phone: phone, CodeHash: CustomerOTPCodeHash(phone, "135790"), TTL: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	customer, _, err := customers.VerifyCustomerOTP(ctx, phone, CustomerOTPCodeHash(phone, "135790"), "", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	order, _, err := store.BeginCustomerOrder(ctx, CustomerOrder{
+		CustomerID: customer.ID, IdempotencyKey: "refused-1", Channel: "ios", ItemKey: "libyana-10",
+		Quantity: 1, UnitPrice: "10", Method: "dafa_moamalat",
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	noted, applied, err := store.NoteCustomerOrderPaymentError(ctx, order.ID, " DO_NOT_HONOUR · payer ", at)
+	if err != nil || !applied || noted.PaymentError != "DO_NOT_HONOUR · payer" || !noted.PaymentErrorAt.Equal(at) {
+		t.Fatalf("note: %+v %v %v", noted, applied, err)
+	}
+	if _, applied, _ := store.NoteCustomerOrderPaymentError(ctx, order.ID, "DO_NOT_HONOUR · payer", at); applied {
+		t.Fatal("the same refusal was recorded twice")
+	}
+	closed, _, err := store.CloseCustomerOrder(ctx, order.ID, CustomerOrderExpired, "expired", "late")
+	if err != nil || closed.PaymentError != "DO_NOT_HONOUR · payer" {
+		t.Fatalf("closing lost the refusal: %+v %v", closed, err)
+	}
+	if _, applied, err := store.NoteCustomerOrderPaymentError(ctx, order.ID, "INSUFFICIENT_FUNDS", at.Add(time.Minute)); err != nil || !applied {
+		t.Fatalf("a newer refusal on an expired order: %v %v", applied, err)
+	}
+	read, err := store.GetCustomerOrder(ctx, order.ID)
+	if err != nil || read.PaymentError != "INSUFFICIENT_FUNDS" || read.Status != CustomerOrderExpired {
+		t.Fatalf("read back: %+v %v", read, err)
+	}
 }
 
 // exerciseReviewOrderFlag: a review order stays one when it is read back and
@@ -288,11 +332,12 @@ func exerciseCustomerOrderStore(t *testing.T, customers CustomerStore, store Cus
 	// The fee is stored and read back with the order.
 	clock.advance(time.Second)
 	withFee, _, err := store.BeginCustomerOrder(ctx, CustomerOrder{CustomerID: customer.ID, IdempotencyKey: "k5",
-		ItemKey: "libyana-10", Quantity: 1, UnitPrice: "10", Method: "dafa_sadad", FeePercent: "2"}, false)
+		ItemKey: "libyana-10", Quantity: 1, UnitPrice: "10", Method: "dafa_sadad", FeePercent: "2", GatewayPercent: "2"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if read, err := store.GetCustomerOrder(ctx, withFee.ID); err != nil || read.Fee != "0.210" || CustomerOrderCharge(read) != "10.210" {
+	if read, err := store.GetCustomerOrder(ctx, withFee.ID); err != nil || read.Fee != "0.210" || CustomerOrderCharge(read) != "10.210" ||
+		read.GatewayFee != "0.205" || CustomerOrderAbsorbedFee(read) != "0.000" {
 		t.Fatalf("fee read back = %+v %v", read, err)
 	}
 	// Dafa collects it: the fee is booked beside the top-up fees.
@@ -300,13 +345,83 @@ func exerciseCustomerOrderStore(t *testing.T, customers CustomerStore, store Cus
 	if _, applied, err := store.PayCustomerOrder(ctx, withFee.ID, "pay-5"); err != nil || !applied {
 		t.Fatal(err)
 	}
+	// The customer fee switched off, then back on at half, in the same month:
+	// each order keeps what it was placed with. Off: the company pays all of
+	// Dafa's cut (10 × 2% = 0.200). Half: the customer pays 0.110 on top of
+	// 10.110, Dafa keeps 0.203, the company 0.093.
+	absorbedID := ""
+	for _, step := range []struct{ key, percent, fee, gateway, absorbed string }{
+		{"k6", "0", "0.000", "0.200", "0.200"},
+		{"k7", "1", "0.110", "0.203", "0.093"},
+	} {
+		clock.advance(time.Second)
+		order, _, err := store.BeginCustomerOrder(ctx, CustomerOrder{CustomerID: customer.ID, IdempotencyKey: step.key,
+			ItemKey: "libyana-10", Quantity: 1, UnitPrice: "10", Method: "dafa_sadad", FeePercent: step.percent, GatewayPercent: "2"}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read, err := store.GetCustomerOrder(ctx, order.ID)
+		if err != nil || read.Fee != step.fee || read.GatewayFee != step.gateway || CustomerOrderAbsorbedFee(read) != step.absorbed {
+			t.Fatalf("%s read back = %+v %v", step.key, read, err)
+		}
+		if step.key == "k6" {
+			absorbedID = order.ID
+		}
+		store.AttachCustomerOrderPayment(ctx, order.ID, "pay-"+step.key, "")
+		if _, applied, err := store.PayCustomerOrder(ctx, order.ID, "pay-"+step.key); err != nil || !applied {
+			t.Fatal(err)
+		}
+	}
 
 	// Only the delivered order is a sale on the books.
 	if finance, ok := store.(FinanceStore); ok {
 		months, err := finance.FinanceTracked(ctx, time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC))
-		if err != nil || len(months) != 1 || months[0].Revenue[FinanceServiceCardsApp] != "20.000" || months[0].TopUpFees != "0.210" {
+		if err != nil || len(months) != 1 || months[0].Revenue[FinanceServiceCardsApp] != "20.000" ||
+			months[0].TopUpFees != "0.320" || months[0].AbsorbedGatewayFees != "0.293" {
 			t.Fatalf("books = %+v %v", months, err)
 		}
+	}
+	// The customer segments count Dafa's cut the company paid as the order's
+	// cost.
+	if insights, ok := store.(CustomerInsightStore); ok {
+		if _, _, err := store.FinishCustomerOrder(ctx, absorbedID, true, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		facts, err := insights.CustomerOrderFacts(ctx)
+		found := false
+		for _, fact := range facts {
+			if fact.ID == absorbedID {
+				found = fact.AbsorbedFee == "0.200"
+			}
+		}
+		if err != nil || !found {
+			t.Fatalf("segment facts = %+v %v", facts, err)
+		}
+	}
+}
+
+func TestCustomerGatewayFeeIsRoundedUp(t *testing.T) {
+	for _, tc := range []struct{ charge, percent, fee string }{
+		{"10", "2", "0.200"},
+		{"10.21", "2", "0.205"}, // 0.2042 → up
+		{"10", "0", "0.000"},
+		{"10", "", "0.000"}, // old relay: nothing recorded
+		{"0", "2", "0.000"},
+	} {
+		charge, _ := ParseWalletAmount(tc.charge)
+		if got := FormatWalletAmount(customerGatewayFee(charge, tc.percent)); got != tc.fee {
+			t.Errorf("gateway fee on %s at %s%% = %s, want %s", tc.charge, tc.percent, got, tc.fee)
+		}
+	}
+	// The forecast a bundle's margin uses matches what an order then books.
+	for _, tc := range []struct{ customer, absorbed string }{{"0", "0.200"}, {"1", "0.093"}, {"2", "0.000"}, {"", "0.200"}} {
+		if got := FormatWalletAmount(CustomerAbsorbedFeeOn(big.NewRat(10, 1), tc.customer, "2")); got != tc.absorbed {
+			t.Errorf("absorbed at customer %q%% = %s, want %s", tc.customer, got, tc.absorbed)
+		}
+	}
+	// An order from before it was recorded books nothing new.
+	if got := CustomerOrderAbsorbedFee(CustomerOrder{Fee: "0.210"}); got != "0.000" {
+		t.Errorf("old order absorbed = %s", got)
 	}
 }
 

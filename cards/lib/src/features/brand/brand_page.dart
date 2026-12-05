@@ -10,7 +10,6 @@ import '../../data/models/account_target.dart';
 import '../../data/models/catalog.dart';
 import '../../design/cards_layout.dart';
 import '../../design/cards_tokens.dart';
-import '../../shared/art_image.dart';
 import '../../shared/card_art.dart';
 import '../../shared/cards_scope.dart';
 import '../../shared/money_text.dart';
@@ -22,6 +21,9 @@ import '../checkout/checkout_sheet.dart';
 import '../links/cards_link.dart';
 import '../sign_in/sign_in_sheet.dart';
 import 'brand_light.dart';
+import 'choice_chip.dart';
+import 'country_choice.dart';
+import 'country_section.dart';
 import '../bundle/bundle_page.dart';
 import '../../data/models/bundle.dart';
 import 'brand_share.dart';
@@ -92,7 +94,7 @@ class BrandPage extends StatefulWidget {
 class _BrandPageState extends State<BrandPage> {
   late String? _country =
       widget.initialItem?.country ??
-      (_countries.isEmpty ? null : widget.brand.openingCountry);
+      (_countries.isEmpty ? null : _rememberedCountry());
   late String? _currency =
       widget.brand.currencies.contains(widget.initialItem?.faceCurrency)
       ? widget.initialItem?.faceCurrency
@@ -193,6 +195,42 @@ class _BrandPageState extends State<BrandPage> {
       Scrollable.ensureVisible(card, alignment: 0.2);
     }
     account.firstField()?.requestFocus();
+  }
+
+  /// The country this brand's page opens on: the one the buyer chose here
+  /// last, while it still sells; else the shelf's own.
+  String _rememberedCountry() {
+    final brand = widget.brand;
+    final last = CardsScope.of(context).recentCountries.of(brand.key);
+    return last != null &&
+            _countries.contains(last) &&
+            _sells((item) => item.country == last)
+        ? last
+        : brand.openingCountry;
+  }
+
+  void _chooseCountry(String code) {
+    CardsScope.of(context).recentCountries.remember(widget.brand.key, code);
+    setState(() {
+      _country = code;
+      _item = _defaultItem();
+      // The account is looked up for the card now chosen, not for the one
+      // of the country just left.
+      _account?.itemKey = _item?.key ?? '';
+    });
+  }
+
+  List<CountryOption> _countryOptions(List<String> countries) {
+    final catalog = CardsScope.of(context).catalog;
+    return [
+      for (final code in countries)
+        CountryOption(
+          code: code,
+          name: catalog.countryName(code),
+          flag: catalog.countryFlag(code),
+          available: _sells((item) => item.country == code),
+        ),
+    ];
   }
 
   List<String> get _countries {
@@ -314,27 +352,10 @@ class _BrandPageState extends State<BrandPage> {
       if (!brand.webOnly) OfferBanner(brand: brand),
       if (countries.length > 1) ...[
         const SizedBox(height: CardsSpace.xl),
-        Text(l10n.chooseCountry, style: theme.textTheme.titleLarge),
-        const SizedBox(height: CardsSpace.md),
-        Wrap(
-          spacing: CardsSpace.sm,
-          runSpacing: CardsSpace.sm,
-          children: [
-            for (final code in countries)
-              _CountryChip(
-                code: code,
-                selected: _country == code,
-                onTap: !_sells((item) => item.country == code)
-                    ? null
-                    : () => setState(() {
-                        _country = code;
-                        _item = _defaultItem();
-                        // The account is looked up for the card now chosen, not
-                        // for the one of the country just left.
-                        _account?.itemKey = _item?.key ?? '';
-                      }),
-              ),
-          ],
+        CountrySection(
+          options: _countryOptions(countries),
+          selected: _country,
+          onSelect: _chooseCountry,
         ),
       ],
       if (brand.currencies case final currencies
@@ -347,7 +368,7 @@ class _BrandPageState extends State<BrandPage> {
           runSpacing: CardsSpace.sm,
           children: [
             for (final code in currencies)
-              _ChoiceChip(
+              ChoiceChipPill(
                 label: l10n.currencyName(code),
                 selected: _currency == code,
                 onTap: !_sells((item) => item.faceCurrency == code)
@@ -780,111 +801,8 @@ class _CircleBack extends StatelessWidget {
   }
 }
 
-class _CountryChip extends StatelessWidget {
-  const _CountryChip({
-    required this.code,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String code;
-  final bool selected;
-
-  /// Null when none of its cards is for sale: the chip is greyed out.
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final catalog = CardsScope.of(context).catalog;
-    final flag = catalog.countryFlag(code);
-    return _ChoiceChip(
-      label: catalog.countryName(code),
-      selected: selected,
-      onTap: onTap,
-      leading: (color) => ClipRRect(
-        borderRadius: BorderRadius.circular(3),
-        child: flag.isEmpty
-            ? Icon(Icons.public_rounded, size: 18, color: color)
-            : SizedBox(
-                width: 22,
-                height: 16,
-                child: ArtImage(
-                  url: catalog.imageUrl(flag).toString(),
-                  fallback: const Icon(Icons.public_rounded, size: 18),
-                ),
-              ),
-      ),
-    );
-  }
-}
-
 /// The signs the currency chips show; a currency with none shows its code.
 const _currencySigns = {'USD': r'$', 'EUR': '€', 'GBP': '£'};
-
-/// One of a few to choose among (a country, a currency): the one chosen is
-/// filled.
-class _ChoiceChip extends StatelessWidget {
-  const _ChoiceChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    required this.leading,
-  });
-
-  final String label;
-  final bool selected;
-
-  /// Null when none of its cards is for sale: the chip is greyed out.
-  final VoidCallback? onTap;
-
-  /// What stands before the label, in the colour the chip writes in.
-  final Widget Function(Color color) leading;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final ink = selected
-        ? theme.colorScheme.surface
-        : theme.colorScheme.onSurface;
-    return Pressable(
-      onTap: onTap,
-      semanticLabel: label,
-      child: AnimatedOpacity(
-        duration: CardsMotion.fast,
-        opacity: onTap == null ? 0.4 : 1,
-        child: AnimatedContainer(
-          duration: CardsMotion.fast,
-          padding: const EdgeInsets.symmetric(
-            horizontal: CardsSpace.lg,
-            vertical: 10,
-          ),
-          decoration: BoxDecoration(
-            color: selected
-                ? theme.colorScheme.onSurface
-                : theme.colorScheme.surface,
-            borderRadius: BorderRadius.circular(CardsRadii.pill),
-            border: Border.all(
-              color: selected
-                  ? theme.colorScheme.onSurface
-                  : theme.colorScheme.outline,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              leading(ink),
-              const SizedBox(width: CardsSpace.sm),
-              Text(
-                label,
-                style: theme.textTheme.labelLarge?.copyWith(color: ink),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 class _ValueTile extends StatelessWidget {
   const _ValueTile({

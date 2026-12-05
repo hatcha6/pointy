@@ -130,6 +130,8 @@ func run(args []string) error {
 		return runGenMoamalatKey()
 	case "moamalat":
 		return runMoamalat(args[1:])
+	case "card-refusals":
+		return runCardRefusals(args[1:])
 	case "version", "-v", "--version":
 		fmt.Println(version)
 		return nil
@@ -151,6 +153,7 @@ func run(args []string) error {
 const defaultArtifactDir = "/var/lib/pointy/artifacts"
 
 func runServer(args []string) error {
+	applyContainerMemoryLimit()
 	flags := flag.NewFlagSet("server", flag.ExitOnError)
 	platform := flags.String(
 		"platform",
@@ -567,6 +570,11 @@ func runServer(args []string) error {
 		envString("POINTY_RELAY_CUSTOMER_ORDER_RATE_LIMIT", "20/hour"),
 		"card-app orders one customer may place, e.g. 20/hour; 0 disables",
 	)
+	customerUnpaidReminders := flags.Bool(
+		"customer-unpaid-reminders",
+		envBool("POINTY_RELAY_CUSTOMER_UNPAID_REMINDERS", true),
+		"push one reminder, in the day in Libya, to a card-app customer whose order was written off unpaid (at most once a week each); false turns it off",
+	)
 	customerWebOrigins := flags.String(
 		"customer-web-origins",
 		envString("POINTY_RELAY_CUSTOMER_WEB_ORIGINS", ""),
@@ -867,6 +875,11 @@ func runServer(args []string) error {
 		envString("POINTY_RELAY_WALLET_DAFA_FEE_PERCENT", "2"),
 		"percent of every Dafa top-up kept out of the wallet credit to cover the gateway's fee (0 keeps nothing)",
 	)
+	customerFeePercent := flags.String(
+		"customer-dafa-fee-percent",
+		envString("POINTY_RELAY_CUSTOMER_DAFA_FEE_PERCENT", ""),
+		"percent added on top of a cards-app order's Dafa payment for the gateway's fee; empty follows -wallet-dafa-fee-percent, 0 has the company pay it",
+	)
 	walletTopUpTTL := flags.Duration(
 		"wallet-topup-ttl",
 		envDuration("POINTY_RELAY_WALLET_TOPUP_TTL", 30*time.Minute),
@@ -1109,6 +1122,7 @@ func runServer(args []string) error {
 		MaxTopUp:           *walletTopUpMax,
 		QuickAmounts:       *walletQuickAmounts,
 		FeePercent:         *walletFeePercent,
+		CustomerFeePercent: *customerFeePercent,
 		TopUpTTL:           *walletTopUpTTL,
 		TopUpRateLimit:     *walletTopUpRateLimit,
 		RequestTimeout:     *dafaRequestTimeout,
@@ -1239,7 +1253,9 @@ func runServer(args []string) error {
 
 	// Read here, after the deployment profile settled it.
 	customerConfig.TrustForwardedFor = *consoleTrustForwardedFor
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewJSONHandler(newAsyncLogWriter(os.Stdout, 8192), nil))
+	// Anything that logs through the default logger must not block either.
+	slog.SetDefault(logger)
 	for _, warning := range smsWarnings {
 		logger.Warn("relay sms templates: " + warning)
 	}
@@ -1827,12 +1843,14 @@ func runServer(args []string) error {
 	httpServer := &http.Server{
 		Handler:           publicHandler,
 		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       2 * time.Minute,
 	}
 	var adminHTTPServer *http.Server
 	if adminHTTPHandler != nil {
 		adminHTTPServer = &http.Server{
 			Handler:           adminHTTPHandler,
 			ReadHeaderTimeout: 5 * time.Second,
+			IdleTimeout:       2 * time.Minute,
 		}
 	}
 
@@ -1883,6 +1901,7 @@ func runServer(args []string) error {
 	}
 
 	if fleet != nil {
+		fleet.OnNodeLost = nodeLostAlert(alertNotifier)
 		go nodeAddress.Run(ctx)
 		go fleet.Run(ctx)
 		if *rebalance && presence != nil {
@@ -1963,6 +1982,7 @@ func runServer(args []string) error {
 			"min", walletConfig.MinTopUp,
 			"max", walletConfig.MaxTopUp,
 			"fee_percent", walletConfig.FeePercent,
+			"customer_fee_percent", walletConfig.CustomerFeePercent,
 		)
 	}
 	for _, plan := range []string{control.WalletPlanRemoteAccess, control.WalletPlanAI} {
@@ -1998,6 +2018,12 @@ func runServer(args []string) error {
 			// remind who has not used them.
 			offerNotices := &relayserver.CustomerOfferNotices{Server: baseHTTPHandler, Interval: 5 * time.Minute, Logger: logger}
 			go offerNotices.Run(ctx)
+		}
+		if _, ok := store.(control.CustomerOrderStore); ok && baseHTTPHandler.CustomerPush != nil && *customerUnpaidReminders {
+			// A customer whose order was written off unpaid hears once, the
+			// same day, that the card is still a tap away.
+			unpaidReminders := &relayserver.CustomerUnpaidReminders{Server: baseHTTPHandler, Interval: 5 * time.Minute, Logger: logger}
+			go unpaidReminders.Run(ctx)
 		}
 		if len(voucherConfig.Suppliers) > 0 && voucherConfig.SyncInterval > 0 {
 			offerSync := &relayserver.VoucherOfferSync{
@@ -2635,12 +2661,64 @@ func runConnector(args []string) error {
 		}
 	}
 	startBackendConnectorHeartbeat(ctx, backendURL, connectorToken, logger)
+	// state is written by the tunnel (addresses) and the renewer (certificate)
+	// from different goroutines.
+	var stateMu sync.Mutex
+	liveTLS := newLiveTLSConfig(tlsConfig)
+	if tlsConfig != nil && managedTLS {
+		renewer := connectorCertRenewer{
+			Window: *connectorCertRotationWindow,
+			Logger: logger,
+			ExpiresAt: func() *time.Time {
+				stateMu.Lock()
+				defer stateMu.Unlock()
+				if state.ConnectorCertificateExpiresAt != nil {
+					return state.ConnectorCertificateExpiresAt
+				}
+				return certificateNotAfter(state.ConnectorCertificatePEM)
+			},
+			Renew: func(ctx context.Context) error {
+				stateMu.Lock()
+				fallbackCA := state.ConnectorCACertificatePEM
+				stateMu.Unlock()
+				renewed, err := renewConnectorCertificate(ctx, connectorRenewalRequest{
+					BackendURL:     backendURL,
+					ConfigURL:      *backendConfigURL,
+					SetupToken:     *backendConfigToken,
+					ConnectorToken: connectorToken,
+					CAFile:         *tlsCA,
+					CAPEM:          fallbackCA,
+					ServerName:     tlsServerNameValue,
+				})
+				if err != nil {
+					return err
+				}
+				stateMu.Lock()
+				defer stateMu.Unlock()
+				state.ConnectorCertificatePEM = renewed.CertificatePEM
+				state.ConnectorPrivateKeyPEM = renewed.PrivateKeyPEM
+				state.ConnectorCACertificatePEM = renewed.CACertificatePEM
+				state.TLSServerName = renewed.ServerName
+				state.ConnectorCertificateExpiresAt = renewed.ExpiresAt
+				// Installed before it is saved: a state file that can't be
+				// written must not keep the tunnel on an expiring certificate.
+				liveTLS.Set(renewed.TLS)
+				if err := saveConnectorState(*stateFile, state); err != nil {
+					logger.Warn("connector could not save its renewed certificate; it is in use until restart", "error", err)
+				}
+				return nil
+			},
+		}
+		go renewer.Run(ctx)
+	}
 	return connector.Client{
 		Endpoints:           endpoints,
 		RelayAddress:        relayAddress,
 		AdvertisedEndpoints: state.RelayEndpoints,
 		LastGoodEndpoint:    state.LastGoodEndpoint,
 		OnConnected: func(connected connector.Connected) {
+			stateMu.Lock()
+			defer stateMu.Unlock()
 			// Saved so the next start dials what the relay advertised, and
 			// what last worked, before anything this install was configured
 			// with: that is how shops follow the relay to a new address.
@@ -2661,6 +2739,7 @@ func runConnector(args []string) error {
 		MaxConcurrentRequests: *connectorMaxConcurrentRequests,
 		UseTLS:                !*allowInsecureRelay,
 		TLSConfig:             tlsConfig,
+		TLSConfigSource:       liveTLS.Get,
 	}.Run(ctx)
 }
 

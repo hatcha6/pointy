@@ -207,3 +207,22 @@ func TestBuildWalletConfigReadsTheCardGateway(t *testing.T) {
 		t.Fatalf("plain http must stop the relay: %v", err)
 	}
 }
+
+func TestBuildWalletConfigReadsTheCustomerFee(t *testing.T) {
+	settings := validWalletSettings()
+	settings.FeePercent = "2"
+	config, _, err := buildWalletConfig(settings)
+	if err != nil || config.CustomerFeePercent != "" {
+		t.Fatalf("unset follows the shops' fee: %q %v", config.CustomerFeePercent, err)
+	}
+	settings.CustomerFeePercent = "0"
+	if config, _, err = buildWalletConfig(settings); err != nil || config.CustomerFeePercent != "0" || config.FeePercent != "2" {
+		t.Fatalf("customers can go fee-free alone: %+v %v", config, err)
+	}
+	for _, bad := range []string{"free", "-1", "100"} {
+		settings.CustomerFeePercent = bad
+		if _, _, err := buildWalletConfig(settings); err == nil {
+			t.Fatalf("a wrong customer fee %q must stop the relay", bad)
+		}
+	}
+}

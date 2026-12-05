@@ -109,6 +109,35 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chooseCountry => 'Country or region';
 
   @override
+  String get countryMostChosen => 'Most chosen';
+
+  @override
+  String get countryRecent => 'Your recent choices';
+
+  @override
+  String countryShowAll(int count) {
+    return 'Show all countries ($count)';
+  }
+
+  @override
+  String get countrySelected => 'Selected country';
+
+  @override
+  String get countryChange => 'Change';
+
+  @override
+  String get countryPickerTitle => 'Choose a country';
+
+  @override
+  String get countrySearchHint => 'Search by name or code';
+
+  @override
+  String get countryAll => 'All countries';
+
+  @override
+  String get countryNoMatch => 'No country by that name';
+
+  @override
   String get chooseCurrency => 'Currency';
 
   @override

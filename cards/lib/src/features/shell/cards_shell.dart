@@ -157,12 +157,16 @@ class _CardsShellState extends State<CardsShell> {
   }
 
   /// The tabs are not routes, so the navigator cannot name them.
-  void _screen(int tab) =>
-      CardsScope.of(context).analytics.screen(switch (CardsTab.values[tab]) {
-        CardsTab.shelf => 'shelf',
-        CardsTab.myCards => 'my_cards',
-        CardsTab.account => 'account',
-      });
+  void _screen(int tab) {
+    final name = switch (CardsTab.values[tab]) {
+      CardsTab.shelf => 'shelf',
+      CardsTab.myCards => 'my_cards',
+      CardsTab.account => 'account',
+    };
+    final scope = CardsScope.of(context);
+    scope.analytics.screen(name);
+    scope.frames.screen(name);
+  }
 
   /// Opens the waiting link, once the shelf has the catalog it may name.
   void _openLink() {

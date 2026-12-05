@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -274,12 +275,15 @@ func (s HTTPServer) handleCustomerOrderCreate(w http.ResponseWriter, r *http.Req
 		PayerHint:      payer.hint,
 		// The gateway's fee goes on top of what Dafa collects, as the
 		// checkout showed before the customer paid.
-		FeePercent: s.Wallet.FeePercent,
-		TestMode:   s.Vouchers.MarksTest() || s.Wallet.TestMode || review || sandbox,
-		Review:     review,
-		OfferID:    request.OfferID,
-		Category:   category,
-		Bundle:     bundle.cards,
+		FeePercent: s.Wallet.customerFeePercentSetting(),
+		// What Dafa itself keeps, recorded so the books see the cut the
+		// customer did not pay on top, whatever the customer fee is then.
+		GatewayPercent: s.Wallet.FeePercent,
+		TestMode:       s.Vouchers.MarksTest() || s.Wallet.TestMode || review || sandbox,
+		Review:         review,
+		OfferID:        request.OfferID,
+		Category:       category,
+		Bundle:         bundle.cards,
 	}, request.UseCredit)
 	switch {
 	case errors.Is(err, control.ErrCustomerOfferUnavailable):
@@ -631,6 +635,7 @@ func (s HTTPServer) settleCustomerPayment(
 			"order_id", order.ID, "payment_id", order.PaymentID, "answered_id", truncateRunes(payment.ID, 64))
 		return order, errWalletPaymentMismatch
 	}
+	order = s.noteCustomerPaymentError(ctx, orders, order, payment, source)
 	if !payment.IsPaid || order.ErrorCode == control.CustomerOrderPaymentMismatch {
 		return order, nil
 	}
@@ -673,6 +678,59 @@ func (s HTTPServer) settleCustomerPayment(
 		}
 	}
 	return paid, nil
+}
+
+// customerPaymentErrorText is Dafa's last_error in one line: its code, its
+// fault (whose side: payer, provider…) and the bank's or wallet's words.
+func customerPaymentErrorText(failure *dafa.PaymentError) string {
+	if failure == nil {
+		return ""
+	}
+	parts := make([]string, 0, 3)
+	for _, part := range []string{failure.Code, failure.Fault, failure.ProviderMessage} {
+		if part = strings.TrimSpace(part); part != "" {
+			parts = append(parts, part)
+		}
+	}
+	// A bank's words may quote the card: no run of six digits or more is kept.
+	return customerPaymentErrorDigits.ReplaceAllString(strings.Join(parts, " · "), "•••")
+}
+
+var customerPaymentErrorDigits = regexp.MustCompile(`[0-9\x{0660}-\x{0669}](?:[ -]?[0-9\x{0660}-\x{0669}]){5,}`)
+
+// noteCustomerPaymentError keeps the latest refused attempt Dafa recorded on
+// the order's payment, so a bank card refused on Dafa's page says why (the
+// page is Dafa's, the refusal its bank's; the app never sees it). Logged once
+// per new refusal. A failure to record is logged and the order goes on.
+func (s HTTPServer) noteCustomerPaymentError(
+	ctx context.Context,
+	orders control.CustomerOrderStore,
+	order control.CustomerOrder,
+	payment dafa.Payment,
+	source string,
+) control.CustomerOrder {
+	text := customerPaymentErrorText(payment.LastError)
+	if text == "" {
+		return order
+	}
+	at := payment.LastError.OccurredAt
+	if at.IsZero() {
+		if order.PaymentError == text && order.PaymentErrorAt != nil {
+			return order
+		}
+		at = s.clock().Now()
+	}
+	noted, applied, err := orders.NoteCustomerOrderPaymentError(ctx, order.ID, text, at)
+	if err != nil {
+		s.logger().Warn("recording a customer payment's refusal failed", "order_id", order.ID, "error", err)
+		return order
+	}
+	if applied {
+		s.logger().Info("customer payment attempt refused",
+			"order_id", order.ID, "method", order.Method, "channel", order.Channel,
+			"gateway", payment.Gateway, "refusal", text, "source", source)
+	}
+	return noted
 }
 
 // --- answers ---------------------------------------------------------------

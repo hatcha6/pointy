@@ -12,6 +12,7 @@ import '../../shared/haptics.dart';
 import '../../shared/money_text.dart';
 import '../../shared/pill.dart';
 import '../../shared/pressable.dart';
+import '../../core/analytics/frame_watch.dart';
 import 'esim_banner_art.dart';
 import 'esim_format.dart';
 import 'esim_store_page.dart';
@@ -42,6 +43,8 @@ class _EsimEntryState extends State<EsimEntry>
     super.didChangeDependencies();
     if (!_started) {
       _started = true;
+      // Decoded before the banner shows, so its picture is there at once.
+      precacheImage(const AssetImage(esimBannerStillAsset), context);
       final esim = CardsScope.of(context).esim;
       if (!esim.shelf.value.available) {
         esim.loadShelf();
@@ -62,7 +65,9 @@ class _EsimEntryState extends State<EsimEntry>
     if (MediaQuery.disableAnimationsOf(context)) {
       _flight.value = 1;
     } else {
-      _flight.forward();
+      // Frames it drops are named after it (FrameWatch).
+      final release = FrameWatch.hold('esim_banner_flight');
+      _flight.forward().whenComplete(release);
     }
   }
 

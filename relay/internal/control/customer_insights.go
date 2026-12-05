@@ -19,6 +19,8 @@ type CustomerFact struct {
 	BlockedAt *time.Time `json:"blocked_at,omitempty"`
 	// PushDevices counts the live sessions that take notifications.
 	PushDevices int `json:"push_devices"`
+	// RepeatPhone: an account reopened on a known number (Customer.RepeatPhone).
+	RepeatPhone bool `json:"repeat_phone,omitempty"`
 }
 
 // CustomerOrderFact is one delivered order (not test, not review), with the
@@ -38,6 +40,9 @@ type CustomerOrderFact struct {
 	SupplierCost     string    `json:"supplier_cost,omitempty"`
 	SupplierCurrency string    `json:"supplier_currency,omitempty"`
 	PurchaseAt       time.Time `json:"purchase_at"`
+	// AbsorbedFee is Dafa's cut the customer did not pay on top
+	// (CustomerOrderAbsorbedFee): part of what the order cost the company.
+	AbsorbedFee string `json:"absorbed_fee,omitempty"`
 }
 
 // CustomerInsightStore is an optional store capability (type-asserted).
@@ -83,7 +88,7 @@ func (s *FileStore) CustomerFacts(_ context.Context) ([]CustomerFact, error) {
 	for _, customer := range s.data.Customers.Customers {
 		facts = append(facts, CustomerFact{
 			ID: customer.ID, CreatedAt: customer.CreatedAt, DeletedAt: customer.DeletedAt,
-			BlockedAt: customer.BlockedAt, PushDevices: push[customer.ID],
+			BlockedAt: customer.BlockedAt, PushDevices: push[customer.ID], RepeatPhone: customer.RepeatPhone,
 		})
 	}
 	sort.Slice(facts, func(i, j int) bool { return facts[i].ID < facts[j].ID })
@@ -105,6 +110,7 @@ func (s *FileStore) CustomerOrderFacts(_ context.Context) ([]CustomerOrderFact, 
 			ID: order.ID, CustomerID: order.CustomerID, CompletedAt: order.CompletedAt.UTC(), Channel: order.Channel,
 			BrandKey: order.BrandKey, Total: CustomerOrderEarned(order),
 			Discount: NormalizeWalletAmount(orDefault(order.Discount, "0")), OfferID: order.OfferID,
+			AbsorbedFee: CustomerOrderAbsorbedFee(order),
 		}
 		if purchase, ok := s.data.VoucherPurchases[order.PurchaseID]; ok && order.PurchaseID != "" {
 			fact.SupplierCost, fact.SupplierCurrency = purchase.SupplierCost, purchase.SupplierCurrency

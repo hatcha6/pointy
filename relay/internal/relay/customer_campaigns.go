@@ -25,7 +25,7 @@ import (
 //
 //	GET   /v1/customers/admin/campaigns       every campaign with its results, and the answers
 //	POST  /v1/customers/admin/campaigns       {code, name, display_name, kind, note, landing,
-//	                                           reward, reward_limit, reward_until}
+//	                                           reward, reward_limit, reward_until, ad_cost}
 //	PATCH /v1/customers/admin/campaigns/{id}  the same but code and kind, and active
 
 // campaignLookupRateLimit keeps a caller from guessing codes.
@@ -176,7 +176,9 @@ type customerCampaignRequest struct {
 	Reward      *string `json:"reward"`
 	RewardLimit *int    `json:"reward_limit"`
 	RewardUntil *string `json:"reward_until"`
-	Actor       string  `json:"actor"`
+	// AdCost is what the campaign cost so far, in dinars.
+	AdCost *string `json:"ad_cost"`
+	Actor  string  `json:"actor"`
 }
 
 // parseRewardUntil reads a reward's end: a date (its Libyan midnight, so the
@@ -212,6 +214,7 @@ func (s HTTPServer) handleCustomerAdminCreateCampaign(w http.ResponseWriter, r *
 		Code: request.Code, Name: deref(request.Name), DisplayName: deref(request.DisplayName), Kind: request.Kind,
 		Note: deref(request.Note), Landing: deref(request.Landing), Reward: deref(request.Reward),
 		RewardLimit: deref(request.RewardLimit), CreatedBy: adminActor(r, request.Actor),
+		AdCost: deref(request.AdCost),
 	}
 	if raw := deref(request.RewardUntil); raw != "" {
 		until, ok := parseRewardUntil(raw)
@@ -242,6 +245,7 @@ func (s HTTPServer) handleCustomerAdminUpdateCampaign(w http.ResponseWriter, r *
 	update := control.CustomerCampaignUpdate{
 		Name: request.Name, DisplayName: request.DisplayName, Note: request.Note, Landing: request.Landing,
 		Active: request.Active, Reward: request.Reward, RewardLimit: request.RewardLimit,
+		AdCost: request.AdCost,
 	}
 	if request.RewardUntil != nil {
 		if *request.RewardUntil == "" {

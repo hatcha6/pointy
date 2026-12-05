@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -536,6 +537,92 @@ func TestCustomerOrderChargesTheGatewayFeeOnTop(t *testing.T) {
 	}
 }
 
+func TestCustomerOrderWithoutTheFeeLeavesShopTopUpsCharged(t *testing.T) {
+	h := newOrderHarness(t)
+	h.server.Wallet.FeePercent = "2"
+	h.server.Wallet.CustomerFeePercent = "0"
+	h.server.Wallet.TestMode, h.dafa.testWorkspace = false, false
+	token := h.customer("0911111111")
+
+	_, methods := h.do(http.MethodGet, "/v1/customers/payment-methods", "", nil)
+	if methods["fee_percent"] != "0.00" {
+		t.Fatalf("the checkout still shows a fee: %v", methods)
+	}
+	status, body := h.do(http.MethodPost, "/v1/customers/orders", token, sadadOrder("libyana-10", "10.00", "o-1", 1))
+	order := orderOf(t, body)
+	if status != http.StatusCreated || order["fee"] != "0.000" || order["amount_to_pay"] != "10.000" {
+		t.Fatalf("create: %d %v", status, body)
+	}
+	if amount := h.dafa.initiated(0)["amount"]; amount != "10.000" {
+		t.Fatalf("dafa was asked for %v", amount)
+	}
+	if fee := h.server.Wallet.topUpFee(big.NewRat(100, 1)); fee.Cmp(big.NewRat(2, 1)) != 0 {
+		t.Fatalf("shops' top-ups lost their fee: %v", fee)
+	}
+	status, body = h.do(http.MethodPost, "/v1/customers/orders/"+order["id"].(string)+"/confirm", token, map[string]any{"otp": "111111"})
+	if status != http.StatusOK || orderOf(t, body)["status"] != "delivered" {
+		t.Fatalf("confirm: %d %v", status, body)
+	}
+	// Dafa still kept 2%: the company's cost, with nothing charged for it.
+	h.clock.advance(time.Hour)
+	from, to := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	months, _ := h.store.FinanceTracked(context.Background(), from, to)
+	if len(months) != 1 || months[0].TopUpFees != "0.000" || months[0].AbsorbedGatewayFees != "0.200" {
+		t.Fatalf("books = %+v", months)
+	}
+	_, summary := financeRequest(t, h.server, http.MethodGet, "/v1/finance/summary?from=2026-10-01&to=2026-10-31", "")
+	lines := map[string]string{}
+	for _, direction := range []string{"income", "expense"} {
+		for _, raw := range summary[direction].([]any) {
+			line := raw.(map[string]any)
+			lines[direction+":"+line["key"].(string)] = line["amount"].(string)
+		}
+	}
+	if lines["expense:cards_app_gateway_fee"] != "0.200" || lines["income:topup_fee"] != "" {
+		t.Fatalf("Dafa's cut is not on the books: %v", lines)
+	}
+
+	// Every console figure reads the same before and after the customer fee
+	// is switched back on: each order keeps what it was placed with.
+	rated := []byte(`{"usd_rate":"10"}`)
+	if _, err := h.store.PublishVoucherSettings(context.Background(), control.VoucherSettingsRecord{
+		Document: rated, SHA256: fmt.Sprintf("%x", sha256.Sum256(rated)), Actor: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	h.server.VoucherSettingsCache = nil
+	read := func() (profit, cost, position, summary string) {
+		_, listed := financeRequest(t, h.server, http.MethodGet, "/v1/customers/admin/orders", "")
+		row := listed["orders"].([]any)[0].(map[string]any)
+		if row["gateway_fee"] != "0.200" {
+			t.Fatalf("the order row does not show Dafa's cut: %v", row)
+		}
+		_, pos := financeRequest(t, h.server, http.MethodGet, "/v1/finance/position", "")
+		_, sum := financeRequest(t, h.server, http.MethodGet, "/v1/finance/summary?from=2026-10-01&to=2026-10-31", "")
+		return fmt.Sprint(row["profit"]), fmt.Sprint(row["cost_lyd"]), fmt.Sprint(pos["services"], pos["net_profit"]), fmt.Sprint(sum["totals"])
+	}
+	profit, cost, position, books := read()
+	// The order's profit is its price less its card and Dafa's cut.
+	if want := control.FormatWalletAmount(new(big.Rat).Sub(new(big.Rat).Sub(big.NewRat(10, 1), ratOf(cost)), big.NewRat(1, 5))); cost == "<nil>" || profit != want {
+		t.Fatalf("order profit %s, want %s (cost %s)", profit, want, cost)
+	}
+	_, pos := financeRequest(t, h.server, http.MethodGet, "/v1/finance/position", "")
+	services := map[string]map[string]any{}
+	for _, line := range pos["services"].([]any) {
+		services[line.(map[string]any)["key"].(string)] = line.(map[string]any)
+	}
+	wantCost := control.FormatWalletAmount(new(big.Rat).Add(ratOf(cost), big.NewRat(1, 5)))
+	if app := services[control.FinanceServiceCardsApp]; app == nil || app["cost"] != wantCost || app["profit"] != profit {
+		t.Fatalf("cards app line %v, want cost %s profit %s", app, wantCost, profit)
+	}
+	if fee := services["topup_fee"]; fee != nil && fee["profit"] != "0.000" {
+		t.Fatalf("a fee passed to Dafa reads as profit: %v", fee)
+	}
+	h.server.Wallet.CustomerFeePercent = ""
+	if p2, c2, pos2, books2 := read(); p2 != profit || c2 != cost || pos2 != position || books2 != books {
+		t.Fatalf("switching the fee back on moved past figures:\n%s %s %s %s\n%s %s %s %s", profit, cost, position, books, p2, c2, pos2, books2)
+	}
+}
+
 func TestCustomerPaymentWithoutTheFeeIsNotServed(t *testing.T) {
 	h := newOrderHarness(t)
 	h.server.Wallet.FeePercent = "2"
@@ -743,5 +830,56 @@ func TestOrdinaryCustomerStillPaysForReal(t *testing.T) {
 	h.do(http.MethodPost, "/v1/customers/orders/"+id+"/confirm", token, map[string]any{"otp": "246810"})
 	if len(h.supplier.calls()) != 0 {
 		t.Fatal("the review code paid an ordinary order")
+	}
+}
+
+// A bank card refused on Dafa's page leaves only Dafa's last_error: the sweep
+// keeps it on the order, past expiry, and the backfill finds it for older ones.
+func TestCustomerOrderKeepsDafasRefusal(t *testing.T) {
+	h := newOrderHarness(t)
+	token := h.customer("0911111111")
+	request := map[string]any{"item": "libyana-10", "unit_price": "10.00", "idempotency_key": "card-r", "channel": "ios", "method": "dafa_moamalat"}
+	_, body := h.do(http.MethodPost, "/v1/customers/orders", token, request)
+	id := orderOf(t, body)["id"].(string)
+	h.dafa.mu.Lock()
+	h.dafa.payments["pay-1"].lastError = "CARD_DECLINED"
+	h.dafa.mu.Unlock()
+
+	sweeper := &CustomerOrderReconciler{Server: h.server}
+	sweeper.Round(context.Background())
+	order, _ := h.store.GetCustomerOrder(context.Background(), id)
+	if order.PaymentError != "CARD_DECLINED · payer" || order.PaymentErrorAt == nil ||
+		!order.PaymentErrorAt.Equal(time.Date(2026, 9, 30, 10, 0, 1, 0, time.UTC)) {
+		t.Fatalf("refusal not kept: %+v", order)
+	}
+	if order.Status != control.CustomerOrderAwaitingPayment {
+		t.Fatalf("a refusal is not the end of the order: %+v", order)
+	}
+
+	h.clock.advance(31 * time.Minute)
+	sweeper.Round(context.Background())
+	expired, _ := h.store.GetCustomerOrder(context.Background(), id)
+	if expired.Status != control.CustomerOrderExpired || expired.PaymentError != "CARD_DECLINED · payer" {
+		t.Fatalf("after expiry: %+v", expired)
+	}
+
+	// The customer's own answer never carries it.
+	_, body = h.do(http.MethodGet, "/v1/customers/orders/"+id, token, nil)
+	if _, ok := orderOf(t, body)["payment_error"]; ok {
+		t.Fatalf("the refusal reached the customer: %v", body)
+	}
+
+	// A newer refusal replaces it, read by the operator's backfill.
+	h.dafa.mu.Lock()
+	h.dafa.payments["pay-1"].lastError = "DO_NOT_HONOUR"
+	h.dafa.mu.Unlock()
+	status, answer := financeRequest(t, h.server, http.MethodPost, "/v1/customers/admin/orders/payment-errors?days=7", "")
+	refusals, _ := answer["refusals"].([]any)
+	if status != http.StatusOK || answer["read"] != float64(1) || len(refusals) != 1 ||
+		refusals[0].(map[string]any)["refusal"] != "DO_NOT_HONOUR · payer" {
+		t.Fatalf("backfill: %d %v", status, answer)
+	}
+	if late, _ := h.store.GetCustomerOrder(context.Background(), id); late.LatePaid || h.credit(token) != "0.000" {
+		t.Fatalf("the backfill moved money: %+v", late)
 	}
 }

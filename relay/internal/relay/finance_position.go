@@ -22,11 +22,15 @@ import (
 // Every subtraction errs the cautious way: the answer may be a little low,
 // never high.
 
-// financeServiceCosts says which tracked cost belongs to which service.
-var financeServiceCosts = map[string]string{
-	"vouchers":                     "supplier_cost",
-	control.FinanceServiceCardsApp: financeCardsAppCost,
-	"sms":                          "sms_cost",
+// financeServiceCosts says which tracked costs belong to which service. The
+// gateway fee charged on top (shops' top-ups, customers who pay it) is passed
+// to Dafa: its line nets to nothing, never profit. Dafa's cut the company
+// paid itself is a cost of the cards app.
+var financeServiceCosts = map[string][]string{
+	"vouchers":                     {"supplier_cost"},
+	control.FinanceServiceCardsApp: {financeCardsAppCost, financeCardsAppGatewayFee},
+	"sms":                          {"sms_cost"},
+	"topup_fee":                    {"gateway_fee"},
 }
 
 type financeServiceLine struct {
@@ -77,9 +81,11 @@ func (s HTTPServer) handleFinancePosition(w http.ResponseWriter, r *http.Request
 	for key := range book.income {
 		services[strings.TrimPrefix(key, "tracked:")] = true
 	}
-	for service, costKey := range financeServiceCosts {
-		if book.expense["tracked:"+costKey] != nil {
-			services[service] = true
+	for service, costKeys := range financeServiceCosts {
+		for _, costKey := range costKeys {
+			if book.expense["tracked:"+costKey] != nil {
+				services[service] = true
+			}
 		}
 	}
 	lines := []financeServiceLine{}
@@ -88,8 +94,10 @@ func (s HTTPServer) handleFinancePosition(w http.ResponseWriter, r *http.Request
 		if value := book.income["tracked:"+service]; value != nil {
 			sold.Set(value)
 		}
-		if costKey, ok := financeServiceCosts[service]; ok && book.expense["tracked:"+costKey] != nil {
-			cost.Set(book.expense["tracked:"+costKey])
+		for _, costKey := range financeServiceCosts[service] {
+			if value := book.expense["tracked:"+costKey]; value != nil {
+				cost.Add(cost, value)
+			}
 		}
 		earned := new(big.Rat).Sub(sold, cost)
 		sales.Add(sales, sold)

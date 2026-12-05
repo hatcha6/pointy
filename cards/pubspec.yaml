@@ -100,6 +100,9 @@ flutter:
     # «من أين سمعت عنا؟»'s brand marks, one colour each (Simple Icons,
     # CC0 1.0), tinted like the chip's words.
     - assets/heard_from/
+    # The eSIM banner's still picture, rendered by
+    # test/tool/esim_banner_still_test.dart (features/esim/esim_banner_art.dart).
+    - assets/esim/
     # The privacy policy and terms of use, one file per language
     # (features/legal/legal_document.dart).
     - assets/legal/

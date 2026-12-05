@@ -274,6 +274,60 @@ abstract class AppLocalizations {
   /// **'الدولة أو المنطقة'**
   String get chooseCountry;
 
+  /// Brand page and country picker: heading above the popular countries.
+  ///
+  /// In ar, this message translates to:
+  /// **'الأكثر اختياراً'**
+  String get countryMostChosen;
+
+  /// Country picker: heading above the countries this buyer chose before.
+  ///
+  /// In ar, this message translates to:
+  /// **'آخر اختياراتك'**
+  String get countryRecent;
+
+  /// Brand page: opens the full country picker; count is how many countries the card is sold in.
+  ///
+  /// In ar, this message translates to:
+  /// **'عرض جميع الدول ({count})'**
+  String countryShowAll(int count);
+
+  /// Brand page: caption under the chosen country's name.
+  ///
+  /// In ar, this message translates to:
+  /// **'الدولة المحددة'**
+  String get countrySelected;
+
+  /// Brand page: opens the country picker to change the chosen country.
+  ///
+  /// In ar, this message translates to:
+  /// **'تغيير'**
+  String get countryChange;
+
+  /// Country picker sheet: title.
+  ///
+  /// In ar, this message translates to:
+  /// **'اختر الدولة'**
+  String get countryPickerTitle;
+
+  /// Country picker: search field hint; Arabic names, English names and ISO codes all work.
+  ///
+  /// In ar, this message translates to:
+  /// **'ابحث بالعربية أو الإنجليزية أو الرمز'**
+  String get countrySearchHint;
+
+  /// Country picker: heading above the full alphabetical list.
+  ///
+  /// In ar, this message translates to:
+  /// **'جميع الدول'**
+  String get countryAll;
+
+  /// Country picker: no country matches the search.
+  ///
+  /// In ar, this message translates to:
+  /// **'لا توجد دولة بهذا الاسم'**
+  String get countryNoMatch;
+
   /// Brand page: heading above the currency chips of a card sold in several currencies.
   ///
   /// In ar, this message translates to:

@@ -136,6 +136,10 @@ type Fleet struct {
 	// the list read here may get before placement stops trusting it.
 	TTL    time.Duration
 	Logger *slog.Logger
+	// OnNodeLost, when set, hears of a node that left the registry without
+	// draining first: it died or froze rather than shut down. It runs on its
+	// own goroutine, so it may block.
+	OnNodeLost func(lost NodeInfo, remaining int)
 
 	startOnce sync.Once
 	startedAt time.Time
@@ -227,8 +231,11 @@ func (f *Fleet) Refresh(ctx context.Context) {
 	}
 	for _, node := range f.nodes {
 		if !live[node.NodeID] {
-			f.logger().Warn("relay node left the fleet", "node_id", node.NodeID)
+			f.logger().Warn("relay node left the fleet", "node_id", node.NodeID, "draining", node.Draining)
 			f.gone[node.NodeID] = now
+			if f.OnNodeLost != nil && f.lostRatherThanLeft(node, now) {
+				go f.OnNodeLost(node, len(nodes))
+			}
 		}
 	}
 	// Records of a departed node all expire within their TTL; long after
@@ -240,6 +247,17 @@ func (f *Fleet) Refresh(ctx context.Context) {
 	}
 	f.nodes = nodes
 	f.readAt = now
+}
+
+// lostRatherThanLeft tells a node that died from one that shut down. A node
+// that shuts down drains and deletes its record, so it vanishes within a
+// refresh or two of its last one; a dead node's record has to expire, a full
+// TTL after its last refresh.
+func (f *Fleet) lostRatherThanLeft(node NodeInfo, now time.Time) bool {
+	if node.Draining {
+		return false
+	}
+	return now.Sub(node.UpdatedAt) >= f.ttl()-time.Second
 }
 
 // View is the live nodes as last read, with this node's own count taken

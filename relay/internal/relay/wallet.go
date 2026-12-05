@@ -132,6 +132,10 @@ type WalletConfig struct {
 	// so the gateway's own cut is the shop's, not the company's ("2" keeps
 	// 2 dinars of a 100-dinar payment). Empty or "0" keeps nothing.
 	FeePercent string
+	// CustomerFeePercent is the share of a «دفتر كروت» order's Dafa payment
+	// added on top for the customer. Empty follows FeePercent; "0" has the
+	// company pay the gateway's cut itself.
+	CustomerFeePercent string
 	// TopUpTTL is how long a top-up stays pending before the expiry sweep
 	// writes it off (a payment proven later still credits it).
 	TopUpTTL time.Duration
@@ -234,7 +238,25 @@ func (c WalletConfig) topUpBounds() (*big.Rat, *big.Rat) {
 // feePercent is the configured fee as a fraction of 100; zero when unset or
 // unreadable.
 func (c WalletConfig) feePercent() *big.Rat {
-	percent, err := control.ParseWalletAmount(c.FeePercent)
+	return walletFeePercent(c.FeePercent)
+}
+
+// customerFeePercentSetting is the fee rate «دفتر كروت» orders charge on top:
+// CustomerFeePercent when set, else the shops' FeePercent.
+func (c WalletConfig) customerFeePercentSetting() string {
+	if strings.TrimSpace(c.CustomerFeePercent) != "" {
+		return c.CustomerFeePercent
+	}
+	return c.FeePercent
+}
+
+// customerFeePercent is customerFeePercentSetting as a fraction of 100.
+func (c WalletConfig) customerFeePercent() *big.Rat {
+	return walletFeePercent(c.customerFeePercentSetting())
+}
+
+func walletFeePercent(value string) *big.Rat {
+	percent, err := control.ParseWalletAmount(value)
 	if err != nil || percent.Sign() < 0 || percent.Cmp(big.NewRat(100, 1)) >= 0 {
 		return new(big.Rat)
 	}

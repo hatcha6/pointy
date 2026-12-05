@@ -161,6 +161,17 @@ func TestFinanceBooksTheGatewayFeeBothWays(t *testing.T) {
 	if topups["total"] != "98.000" || topups["fees"] != "2.000" {
 		t.Fatalf("the shops hold what was credited: %v", topups)
 	}
+	// The money position: a fee passed to Dafa is no profit (it once read as
+	// 2 dinars earned).
+	_, position := financeRequest(t, server, http.MethodGet, "/v1/finance/position", "")
+	for _, raw := range position["services"].([]any) {
+		if line := raw.(map[string]any); line["key"] == "topup_fee" && (line["cost"] != "2.000" || line["profit"] != "0.000") {
+			t.Fatalf("fee line %v", line)
+		}
+	}
+	if position["net_profit"] != "0.000" {
+		t.Fatalf("net profit %v", position["net_profit"])
+	}
 }
 
 func TestFinanceRecurringPostsItselfAndWaitsForConfirm(t *testing.T) {

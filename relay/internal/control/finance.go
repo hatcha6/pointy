@@ -149,6 +149,11 @@ type FinanceTrackedMonth struct {
 	// card-app customers paid on top of their orders: what Dafa
 	// took from the company, and what the company charged the shops for it.
 	TopUpFees string `json:"topup_fees"`
+	// AbsorbedGatewayFees is Dafa's cut of card-app payments that the
+	// customer did NOT pay on top (the company paid it): a cost with no
+	// charge against it. Per order, so a month where the customer fee was
+	// switched off and back on books each order as it was placed.
+	AbsorbedGatewayFees string `json:"absorbed_gateway_fees,omitempty"`
 }
 
 // The costs a FinanceForeignCost can be.
@@ -401,6 +406,7 @@ type financeRollupMonth struct {
 	foreignCost  map[financeForeignKey]*big.Rat
 	topUps       map[string]*big.Rat
 	topUpFees    *big.Rat
+	absorbedFees *big.Rat
 }
 
 type financeForeignKey struct {
@@ -424,6 +430,7 @@ func (r *financeRollup) month(name string) *financeRollupMonth {
 			foreignCost:  map[financeForeignKey]*big.Rat{},
 			topUps:       map[string]*big.Rat{},
 			topUpFees:    new(big.Rat),
+			absorbedFees: new(big.Rat),
 		}
 		r.months[name] = m
 	}
@@ -528,6 +535,20 @@ func (r *financeRollup) addTopUpFee(month, fee string) {
 	}
 }
 
+func (r *financeRollup) addAbsorbedFee(month, fee string) {
+	if value, ok := new(big.Rat).SetString(strings.TrimSpace(fee)); ok && value.Sign() > 0 {
+		m := r.month(month)
+		m.absorbedFees.Add(m.absorbedFees, value)
+	}
+}
+
+func formatNonZero(value *big.Rat) string {
+	if value.Sign() == 0 {
+		return ""
+	}
+	return FormatWalletAmount(value)
+}
+
 func formatRats(values map[string]*big.Rat) map[string]string {
 	out := make(map[string]string, len(values))
 	for key, value := range values {
@@ -557,6 +578,8 @@ func (r *financeRollup) result() []FinanceTrackedMonth {
 			ForeignCosts: m.foreignCosts(),
 			TopUps:       formatRats(m.topUps),
 			TopUpFees:    FormatWalletAmount(m.topUpFees),
+			// Empty, not "0.000", when nothing was absorbed: the field is new.
+			AbsorbedGatewayFees: formatNonZero(m.absorbedFees),
 		})
 	}
 	return out
@@ -704,6 +727,7 @@ func (s *FileStore) FinanceTracked(_ context.Context, from, to time.Time) ([]Fin
 				// The gateway fee the customer paid on top: charged, and
 				// paid to Dafa, like a top-up's.
 				rollup.addTopUpFee(FinanceMonth(*order.PaidAt), order.Fee)
+				rollup.addAbsorbedFee(FinanceMonth(*order.PaidAt), CustomerOrderAbsorbedFee(order))
 			}
 			if order.Status != CustomerOrderDelivered || order.TestMode || order.CompletedAt == nil || !within(*order.CompletedAt, from, to) {
 				continue
@@ -995,6 +1019,15 @@ func (s *PostgresStore) FinanceTracked(ctx context.Context, from, to time.Time) 
 			WHERE paid_at IS NOT NULL AND fee > 0 AND NOT test_mode AND paid_at >= $1 AND paid_at < $2
 			GROUP BY 1`,
 			func(month, _, fee string) { rollup.addTopUpFee(month, fee) },
+		},
+		{
+			// Dafa's cut the customer did not pay on top, order by order
+			// (CustomerOrderAbsorbedFee): the company's cost of collecting.
+			`SELECT ` + financeMonthSQL("paid_at") + `, '', SUM(GREATEST(gateway_fee - fee, 0))::text
+			FROM relay_customer_orders
+			WHERE paid_at IS NOT NULL AND gateway_fee > fee AND NOT test_mode AND paid_at >= $1 AND paid_at < $2
+			GROUP BY 1`,
+			func(month, _, fee string) { rollup.addAbsorbedFee(month, fee) },
 		},
 	}
 	for _, query := range queries {

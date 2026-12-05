@@ -118,7 +118,13 @@ and sends heartbeats authenticated with the connector token so Django can report
 whether the local tunnel was seen recently. When the saved client certificate
 enters the renewal window, the connector generates a fresh key and CSR and
 renews through the backend with its connector token; no new setup token or
-manual certificate files are needed.
+manual certificate files are needed. It checks at start-up and then every hour
+while it runs (`POINTY_RELAY_CONNECTOR_CLIENT_CERT_ROTATION_WINDOW`, default 14
+days before expiry; a failed renewal is retried every 15 minutes). The renewed
+certificate is used from the next tunnel dial on, so the open tunnel is never
+dropped for it, and a certificate that has already expired renews the same way.
+Connectors before this renewed only at start-up: one that ran for its whole 90
+days was turned away by the relay and stayed off until it was restarted.
 
 Manual provisioning still exists for local/admin testing. New installations
 default to remote access disabled and subscription inactive unless these flags
@@ -399,6 +405,26 @@ session.
 `/v1/status` counts the moves (`tunnel_moves`, by reason) and the held
 requests (`held_requests`: `served` or `offline`, with `held_wait_total_ms` and
 `held_wait_max_ms`).
+
+### Staying up
+
+The platform does not restart a relay process that dies or freezes: on
+2026-12-03/04 one node went silent and stayed down 19 hours, and the site went
+down when the second followed. What the relay does about it:
+
+- **Memory ceiling** — at start the server reads the container's cgroup memory
+  limit and sets Go's soft limit to 85% of it, so the heap is collected harder
+  instead of the process being killed. An explicit `GOMEMLIMIT` wins.
+- **Logging never blocks** — log lines go through a bounded buffer; if the
+  platform stops reading stdout, lines are dropped (and counted in a
+  `log output stalled` line) instead of every handler stalling on a write.
+- **Postgres pool** — 16 connections per node by default (pgx's own default is
+  4 on a small node). `pool_max_conns` in `POINTY_RELAY_DATABASE_URL` overrides.
+- **Node-lost alert** — when a node's registry record expires without it having
+  drained, every surviving node sends a priority-5 ntfy alert («Relay node
+  stopped»). A clean shutdown or deploy does not alert. If the last node dies,
+  nothing inside the relay can tell you: keep an outside uptime check on
+  `https://my.dftr.ly/readyz`.
 
 ### Autoscaling (auto-mesh)
 
@@ -1497,8 +1523,8 @@ Public routes (no sign-in, so people can browse first):
   - The filter is also enforced when an order is placed.
 - `GET /v1/customers/images/{sha256}` — a brand logo or a flag.
 - `GET /v1/customers/payment-methods` — each Dafa method, what it asks of the
-  payer, and `fee_percent`, so the checkout can show the fee before the
-  customer pays.
+  payer, and `fee_percent` (`POINTY_RELAY_CUSTOMER_DAFA_FEE_PERCENT`), so
+  the checkout can show the fee before the customer pays.
 
 Signed-in routes (Bearer):
 
@@ -1646,6 +1672,17 @@ Settings:
   a risk the operator took on Play; «مخفية» hides them on both builds. The APK
   and the web sell everything.
 - `POINTY_RELAY_CUSTOMER_ORDER_TTL` (`30m`).
+- `POINTY_RELAY_CUSTOMER_UNPAID_REMINDERS` (`true`) — the unpaid-order
+  reminder (`CustomerUnpaidReminders`, every 5 minutes, needs
+  `POINTY_RELAY_FCM_SERVICE_ACCOUNT`). A customer whose order was written off
+  unpaid gets one push, «طلبك لم يكتمل», naming the card and opening its page.
+  It never suggests a payment method. It goes 30 minutes to 24 hours after
+  the write-off, only between 10:00 and 21:00 in Libya, only when the customer
+  has placed no order since, and at most once a week per customer (alert mark
+  `unpaid-reminder:<customer>`, so one node sends it). Cancelled, failed,
+  test-mode and review orders are never reminded. Each one is in the
+  console's notification log, sent by `unpaid-reminders`, campaign
+  `unpaid:<order>`. `false` turns it off.
 - `POINTY_RELAY_FCM_SERVICE_ACCOUNT` — the «دفتر كروت» Firebase project's
   service account key (Firebase console → Project settings → Service
   accounts → Generate new private key): the JSON itself, or a path to it.
@@ -2082,6 +2119,8 @@ Error `code`s: `topups_unconfigured` (503), `invalid_amount` (422, with
 | `POINTY_RELAY_PUBLIC_PAGES_URL` | empty | https origin of customer-facing pages (public invoice links), e.g. `https://shop.dftr.ly`; advertised to every shop as `public_pages_url`. Empty keeps each shop's own setting |
 | `POINTY_RELAY_WALLET_TOPUP_MIN` / `_MAX` | `10` / `5000` | bounds of one top-up |
 | `POINTY_RELAY_WALLET_QUICK_AMOUNTS` | `50,100,200,500` | one-tap amounts in the app |
+| `POINTY_RELAY_WALLET_DAFA_FEE_PERCENT` | `2` | share of a shop's Dafa top-up kept out of its wallet credit for the gateway's fee; `0` keeps nothing |
+| `POINTY_RELAY_CUSTOMER_DAFA_FEE_PERCENT` | follows the wallet fee | share added on top of a «دفتر كروت» order's Dafa payment; `0` has the company pay Dafa's cut, and every app version stops showing the fee line |
 | `POINTY_RELAY_WALLET_TOPUP_TTL` | `30m` | pending → expired |
 | `POINTY_RELAY_WALLET_TOPUP_RATE_LIMIT` | `10/minute` | per shop |
 | `POINTY_RELAY_REMOTE_ACCESS_PRICE` | empty | one period of remote access, paid from the wallet; empty = not sold through the wallet |

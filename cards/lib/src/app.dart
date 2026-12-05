@@ -79,7 +79,11 @@ class CardsApp extends StatelessWidget {
               darkTheme: CardsTheme.dark(),
               themeMode: themeMode ?? settings.themeMode,
               scrollBehavior: const _CardsScrollBehavior(),
-              navigatorObservers: [?dependencies.analytics.observer, _titles],
+              navigatorObservers: [
+                ?dependencies.analytics.observer,
+                _titles,
+                dependencies.frames,
+              ],
               builder: (context, child) {
                 var app = child!;
                 if (overlay != null) {

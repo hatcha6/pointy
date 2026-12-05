@@ -1652,6 +1652,62 @@ ALTER TABLE relay_customer_otps ADD COLUMN IF NOT EXISTS used_device text NOT NU
 ALTER TABLE relay_customer_otps ADD COLUMN IF NOT EXISTS used_at timestamptz;
 `,
 	},
+	{
+		version: 56,
+		name:    "customer order gateway fee",
+		sql: `
+-- What Dafa keeps of a «دفتر كروت» payment, recorded when the order is placed
+-- (control/customer_orders.go, GatewayFee). When the company pays the fee
+-- instead of the customer, the part not charged on top is booked as its
+-- cost. Expand only: a relay from before neither reads nor writes it, and 0
+-- on older rows books nothing new.
+ALTER TABLE relay_customer_orders ADD COLUMN IF NOT EXISTS gateway_fee numeric(14, 3) NOT NULL DEFAULT 0;
+`,
+	},
+	{
+		version: 57,
+		name:    "customer order payment error",
+		sql: `
+-- The latest refused attempt Dafa recorded on a «دفتر كروت» payment (its
+-- last_error), read back with the payment (control/customer_orders.go,
+-- PaymentError): why a bank card was refused, which the order alone never
+-- said. Expand only: a relay from before neither reads nor writes these.
+ALTER TABLE relay_customer_orders ADD COLUMN IF NOT EXISTS payment_error text NOT NULL DEFAULT '';
+ALTER TABLE relay_customer_orders ADD COLUMN IF NOT EXISTS payment_error_at timestamptz;
+`,
+	},
+	{
+		version: 58,
+		name:    "customer campaign ad cost",
+		sql: `
+-- What a campaign cost so far (an ad's spend, a creator's fee), typed in by
+-- the operator, so the acquisition report shows the cost of each customer
+-- who paid (control/customer_campaigns.go, AdCost). Expand only: a relay
+-- from before neither reads nor writes it.
+ALTER TABLE relay_customer_campaigns ADD COLUMN IF NOT EXISTS ad_cost numeric(14, 3) NOT NULL DEFAULT 0;
+`,
+	},
+	{
+		version: 59,
+		name:    "customer repeat phone",
+		sql: `
+-- A number that had an account keeps saying so after the account is deleted
+-- (relay_customer_otps.had_account, never cleared), and an account opened on
+-- it again is marked (relay_customers.repeat_phone): it takes no campaign
+-- reward and no offer already running (control/customers.go, RepeatPhone).
+-- Deleting and signing up again no longer makes a "new" customer.
+-- Expand only: a relay from before neither reads nor writes these; its
+-- sign-ins leave had_account as it is (its upsert does not name it).
+ALTER TABLE relay_customer_otps ADD COLUMN IF NOT EXISTS had_account boolean NOT NULL DEFAULT false;
+ALTER TABLE relay_customers ADD COLUMN IF NOT EXISTS repeat_phone boolean NOT NULL DEFAULT false;
+-- Every number with an account now, or whose code was spent on a sign-in
+-- (used_at, kept since migration 55), had an account. Accounts deleted
+-- before migration 55 left no trace of their number and cannot be told.
+UPDATE relay_customer_otps o SET had_account = true
+	WHERE o.used_at IS NOT NULL
+		OR EXISTS (SELECT 1 FROM relay_customers c WHERE c.phone = o.phone);
+`,
+	},
 }
 
 // migrationsAdvisoryLockKey serializes concurrent migrators (e.g. autoscaled

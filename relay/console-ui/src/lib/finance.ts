@@ -206,6 +206,12 @@ const trackedExpense: Record<string, Category> = {
   cards_app_cost: { id: "cards_app_cost", label: "تكلفة كروت التطبيق", icon: Truck, hint: "ما دفعناه للموردين عمّا اشتراه زبائن دفتر كروت" },
   sms_cost: { id: "sms_cost", label: "تكلفة الرسائل", icon: MessageSquare, hint: "ما تخصمه رسالة عن كل جزء" },
   gateway_fee: { id: "gateway_fee", label: "عمولة بوابة الدفع (دفع)", icon: Wallet, hint: "ما تقتطعه دفع من كل شحن تحصّله لنا" },
+  cards_app_gateway_fee: {
+    id: "cards_app_gateway_fee",
+    label: "عمولة دفع على طلبات التطبيق",
+    icon: Wallet,
+    hint: "ما تقتطعه دفع من طلبات دفتر كروت ولم يدفعه الزبون فوق السعر: تحمّلناه نحن",
+  },
   company_purchases: { id: "company_purchases", label: "مشتريات الشركة", icon: ShoppingBag, hint: "بطاقات وشحن وفواتير اشتريناها لأنفسنا" },
 };
 
@@ -220,6 +226,7 @@ export const trackedLinks: Record<string, string> = {
   supplier_cost: "/suppliers",
   topup_fee: "/wallets",
   gateway_fee: "/wallets",
+  cards_app_gateway_fee: "/cards/orders",
   company_purchases: "/company",
 };
 

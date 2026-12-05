@@ -9,6 +9,7 @@ import 'package:http/testing.dart';
 import '../src/core/push/push.dart';
 import '../src/config.dart';
 import '../src/data/api/relay_api.dart';
+import '../src/data/models/catalog.dart';
 import '../src/data/repositories/auth_repository.dart';
 import '../src/data/repositories/catalog_repository.dart';
 import '../src/data/repositories/orders_repository.dart';
@@ -56,6 +57,86 @@ Map<String, dynamic> _item(
   'rank': rank,
 };
 
+/// The countries the shelf names: enough for a store sold in many of them
+/// (see [fixtureStoreBrand]) to need the searchable picker.
+const List<Map<String, String>> fixtureCountries = [
+  {'code': 'US', 'name': 'الولايات المتحدة', 'flag': ''},
+  {'code': 'GB', 'name': 'بريطانيا', 'flag': ''},
+  {'code': 'SA', 'name': 'السعودية', 'flag': ''},
+  {'code': 'AE', 'name': 'الإمارات', 'flag': ''},
+  {'code': 'TR', 'name': 'تركيا', 'flag': ''},
+  {'code': 'DE', 'name': 'ألمانيا', 'flag': ''},
+  {'code': 'FR', 'name': 'فرنسا', 'flag': ''},
+  {'code': 'EG', 'name': 'مصر', 'flag': ''},
+  {'code': 'QA', 'name': 'قطر', 'flag': ''},
+  {'code': 'KW', 'name': 'الكويت', 'flag': ''},
+  {'code': 'HR', 'name': 'كرواتيا', 'flag': ''},
+  {'code': 'IT', 'name': 'إيطاليا', 'flag': ''},
+  {'code': 'ES', 'name': 'إسبانيا', 'flag': ''},
+  {'code': 'NL', 'name': 'هولندا', 'flag': ''},
+  {'code': 'BE', 'name': 'بلجيكا', 'flag': ''},
+  {'code': 'AT', 'name': 'النمسا', 'flag': ''},
+  {'code': 'PT', 'name': 'البرتغال', 'flag': ''},
+  {'code': 'PL', 'name': 'بولندا', 'flag': ''},
+  {'code': 'SE', 'name': 'السويد', 'flag': ''},
+  {'code': 'NO', 'name': 'النرويج', 'flag': ''},
+  {'code': 'DK', 'name': 'الدانمرك', 'flag': ''},
+  {'code': 'FI', 'name': 'فنلندا', 'flag': ''},
+  {'code': 'IE', 'name': 'أيرلندا', 'flag': ''},
+  {'code': 'CH', 'name': 'سويسرا', 'flag': ''},
+  {'code': 'GR', 'name': 'اليونان', 'flag': ''},
+  {'code': 'CZ', 'name': 'التشيك', 'flag': ''},
+  {'code': 'HU', 'name': 'هنغاريا', 'flag': ''},
+  {'code': 'RO', 'name': 'رومانيا', 'flag': ''},
+  {'code': 'BG', 'name': 'بلغاريا', 'flag': ''},
+  {'code': 'SK', 'name': 'سلوفاكيا', 'flag': ''},
+  {'code': 'SI', 'name': 'سلوفينيا', 'flag': ''},
+  {'code': 'LU', 'name': 'لوكسمبورغ', 'flag': ''},
+  {'code': 'CA', 'name': 'كندا', 'flag': ''},
+  {'code': 'AU', 'name': 'أستراليا', 'flag': ''},
+  {'code': 'IN', 'name': 'الهند', 'flag': ''},
+  {'code': 'JP', 'name': 'اليابان', 'flag': ''},
+  {'code': 'BR', 'name': 'البرازيل', 'flag': ''},
+  {'code': 'MX', 'name': 'المكسيك', 'flag': ''},
+  {'code': 'ZA', 'name': 'جنوب أفريقيا', 'flag': ''},
+  {'code': 'OM', 'name': 'عُمان', 'flag': ''},
+  {'code': 'BH', 'name': 'البحرين', 'flag': ''},
+  {'code': 'JO', 'name': 'الأردن', 'flag': ''},
+  {'code': 'LB', 'name': 'لبنان', 'flag': ''},
+  {'code': 'MA', 'name': 'المغرب', 'flag': ''},
+  {'code': 'TN', 'name': 'تونس', 'flag': ''},
+  {'code': 'DZ', 'name': 'الجزائر', 'flag': ''},
+];
+
+/// A store's card sold in [countries] (codes of [fixtureCountries]), three
+/// values in each; [soldOut] countries have none for sale. Not on the
+/// shelf: the preview and tests open its page directly.
+CardBrand fixtureStoreBrand({
+  List<String>? countries,
+  Set<String> soldOut = const {},
+}) => CardBrand.fromJson({
+  'key': 'gc-playstation',
+  'name': 'بلايستيشن',
+  'aliases': ['PlayStation', 'PSN'],
+  'category': 'gift_cards',
+  'rank': 1,
+  'redeem_hint': 'PlayStation Store ← استرداد الرموز',
+  'logo': '',
+  'items': [
+    for (final code
+        in countries ?? [for (final c in fixtureCountries) c['code']!])
+      for (final (index, value) in const [10, 20, 50].indexed)
+        _item(
+          'psn-$code-$value',
+          '$value دولار',
+          '${value * 8}.00',
+          country: code,
+          rank: index,
+          available: !soldOut.contains(code),
+        ),
+  ],
+});
+
 final Map<String, dynamic> fixtureCatalog = {
   'version': 'preview-1',
   'channel': 'apk',
@@ -68,10 +149,7 @@ final Map<String, dynamic> fixtureCatalog = {
     {'key': 'gift_cards', 'name': 'بطاقات الهدايا', 'rank': 4},
     {'key': 'tv', 'name': 'التلفزيون والترفيه', 'rank': 5},
   ],
-  'countries': [
-    {'code': 'US', 'name': 'الولايات المتحدة', 'flag': ''},
-    {'code': 'GB', 'name': 'بريطانيا', 'flag': ''},
-  ],
+  'countries': fixtureCountries,
   'brands': [
     {
       'key': 'libyana',

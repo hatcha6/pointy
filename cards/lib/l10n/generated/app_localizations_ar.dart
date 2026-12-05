@@ -107,6 +107,35 @@ class AppLocalizationsAr extends AppLocalizations {
   String get chooseCountry => 'الدولة أو المنطقة';
 
   @override
+  String get countryMostChosen => 'الأكثر اختياراً';
+
+  @override
+  String get countryRecent => 'آخر اختياراتك';
+
+  @override
+  String countryShowAll(int count) {
+    return 'عرض جميع الدول ($count)';
+  }
+
+  @override
+  String get countrySelected => 'الدولة المحددة';
+
+  @override
+  String get countryChange => 'تغيير';
+
+  @override
+  String get countryPickerTitle => 'اختر الدولة';
+
+  @override
+  String get countrySearchHint => 'ابحث بالعربية أو الإنجليزية أو الرمز';
+
+  @override
+  String get countryAll => 'جميع الدول';
+
+  @override
+  String get countryNoMatch => 'لا توجد دولة بهذا الاسم';
+
+  @override
   String get chooseCurrency => 'العملة';
 
   @override

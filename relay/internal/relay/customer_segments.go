@@ -101,7 +101,13 @@ func (s HTTPServer) customerSegmentation(r *http.Request, store control.Customer
 		if fact.DeletedAt != nil || fact.BlockedAt != nil {
 			continue
 		}
-		customers = append(customers, segments.Customer{ID: fact.ID, CreatedAt: fact.CreatedAt, Reachable: fact.PushDevices > 0})
+		created := fact.CreatedAt
+		if fact.RepeatPhone {
+			// Reopened on a known number: not new, so never in «new» (and an
+			// offer made for new customers never reaches them again).
+			created = time.Time{}
+		}
+		customers = append(customers, segments.Customer{ID: fact.ID, CreatedAt: created, Reachable: fact.PushDevices > 0})
 	}
 	since := now
 	if len(orderFacts) > 0 {
@@ -128,7 +134,8 @@ func (s HTTPServer) customerSegmentation(r *http.Request, store control.Customer
 			// books count it (finance_rates.go).
 			if cost, ok := costInDinars(fact.SupplierCost, fact.SupplierCurrency,
 				rates.usdAt(fact.PurchaseAt.UTC().Truncate(time.Hour))); ok {
-				order.Cost = cost
+				// Dafa's cut the company paid is part of the order's cost.
+				order.Cost = cost.Add(cost, ratOf(fact.AbsorbedFee))
 			}
 		}
 		orders = append(orders, order)

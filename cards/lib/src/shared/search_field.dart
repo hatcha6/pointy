@@ -14,12 +14,16 @@ class CardsSearchField extends StatelessWidget {
     required this.onChanged,
     this.focus,
     this.autofocus = false,
+    this.hint,
   });
 
   final TextEditingController controller;
   final ValueChanged<String> onChanged;
   final FocusNode? focus;
   final bool autofocus;
+
+  /// What the empty field says; the shelf's own hint when null.
+  final String? hint;
 
   @override
   Widget build(BuildContext context) {
@@ -52,7 +56,7 @@ class CardsSearchField extends StatelessWidget {
               decoration: InputDecoration(
                 filled: true,
                 fillColor: glass,
-                hintText: l10n.homeSearchHint,
+                hintText: hint ?? l10n.homeSearchHint,
                 prefixIcon: const Icon(Icons.search_rounded),
                 contentPadding: const EdgeInsets.symmetric(vertical: 14),
                 border: capsule,

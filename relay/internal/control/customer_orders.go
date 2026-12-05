@@ -115,6 +115,14 @@ type CustomerOrder struct {
 	// FeePercent is the gateway's share of a payment, used to work Fee out
 	// when the order is placed; it is not stored.
 	FeePercent string `json:"-"`
+	// GatewayFee is what Dafa keeps of the payment it collects (AmountDue +
+	// Fee), worked out from GatewayPercent when the order is placed. It
+	// equals Fee when the customer pays the fee on top; when the company
+	// pays it (Fee 0), it is the company's cost (finance.go). Zero on orders
+	// from before it was recorded.
+	GatewayFee string `json:"gateway_fee,omitempty"`
+	// GatewayPercent is Dafa's share of a payment; it is not stored.
+	GatewayPercent string `json:"-"`
 	// Method is the wallet method key ("dafa_sadad"…); empty when credit paid
 	// everything. PayerHint is the payer, masked.
 	Method      string `json:"method,omitempty"`
@@ -139,6 +147,13 @@ type CustomerOrder struct {
 	// kept as credit.
 	LatePaid bool `json:"late_paid,omitempty"`
 	TestMode bool `json:"test_mode"`
+	// PaymentError is the latest refused attempt Dafa recorded on the
+	// order's payment (its last_error: code, fault and the bank's or
+	// wallet's own words), and PaymentErrorAt when Dafa saw it. A card
+	// refused by its bank leaves the order waiting, then expired, with no
+	// other trace of why. Empty when Dafa recorded none.
+	PaymentError   string     `json:"payment_error,omitempty"`
+	PaymentErrorAt *time.Time `json:"payment_error_at,omitempty"`
 	// Review marks an order placed by the app stores' review account: its
 	// payment and its cards are simulated (no Dafa, no supplier) and it is
 	// test money on the books. Never shown to the app.
@@ -216,6 +231,11 @@ type CustomerOrderStore interface {
 	// already written off keeps its status and gains the code. applied=false
 	// when it was recorded before or the order is past that.
 	HoldCustomerOrderPayment(ctx context.Context, id, detail string) (CustomerOrder, bool, error)
+	// NoteCustomerOrderPaymentError records the latest refused attempt on
+	// the order's payment, whatever the order's status (a card refused
+	// before its order expired is read back after). applied=false when
+	// it is the one already recorded.
+	NoteCustomerOrderPaymentError(ctx context.Context, id, text string, at time.Time) (CustomerOrder, bool, error)
 	// CloseCustomerOrder ends an order awaiting payment as cancelled, failed
 	// or expired, releasing the credit it held.
 	CloseCustomerOrder(ctx context.Context, id, status, code, detail string) (CustomerOrder, bool, error)
@@ -357,7 +377,9 @@ func placeCustomerOrder(order CustomerOrder, total, balance *big.Rat, useCredit 
 	due := new(big.Rat).Sub(total, credit)
 	order.CreditUsed = FormatWalletAmount(credit)
 	order.AmountDue = FormatWalletAmount(due)
-	order.Fee = FormatWalletAmount(customerPaymentFee(due, order.FeePercent))
+	fee := customerPaymentFee(due, order.FeePercent)
+	order.Fee = FormatWalletAmount(fee)
+	order.GatewayFee = FormatWalletAmount(customerGatewayFee(new(big.Rat).Add(due, fee), order.GatewayPercent))
 	order.Status = CustomerOrderAwaitingPayment
 	order.CreatedAt, order.UpdatedAt = now, now
 	if due.Sign() == 0 {
@@ -409,6 +431,53 @@ func customerPaymentFee(due *big.Rat, percent string) *big.Rat {
 	}
 	charge.SetFrac(quotient, big.NewInt(100))
 	return charge.Sub(charge, due)
+}
+
+// customerGatewayFee is Dafa's share of a payment of charge, rounded UP to the
+// dirham so the books never show less than Dafa took.
+func customerGatewayFee(charge *big.Rat, percent string) *big.Rat {
+	share, err := ParseWalletAmount(percent)
+	if err != nil || share.Sign() <= 0 || share.Cmp(big.NewRat(100, 1)) >= 0 || charge.Sign() <= 0 {
+		return new(big.Rat)
+	}
+	fee := new(big.Rat).Mul(charge, share)
+	fee.Quo(fee, big.NewRat(100, 1))
+	thousandths := new(big.Rat).Mul(fee, big.NewRat(1000, 1))
+	quotient, remainder := new(big.Int).QuoRem(thousandths.Num(), thousandths.Denom(), new(big.Int))
+	if remainder.Sign() > 0 {
+		quotient.Add(quotient, big.NewInt(1))
+	}
+	return fee.SetFrac(quotient, big.NewInt(1000))
+}
+
+// CustomerAbsorbedFeeOn is the part of Dafa's cut the company would pay on a
+// payment of due dinars, with customerPercent charged on top and Dafa keeping
+// gatewayPercent: what CustomerOrderAbsorbedFee will say of such an order.
+func CustomerAbsorbedFeeOn(due *big.Rat, customerPercent, gatewayPercent string) *big.Rat {
+	fee := customerPaymentFee(due, customerPercent)
+	absorbed := customerGatewayFee(new(big.Rat).Add(due, fee), gatewayPercent)
+	absorbed.Sub(absorbed, fee)
+	if absorbed.Sign() < 0 {
+		absorbed.SetInt64(0)
+	}
+	return absorbed
+}
+
+// CustomerOrderAbsorbedFee is the part of Dafa's cut the customer did not pay
+// on top: the company's own cost of collecting the order. Zero when the
+// customer's fee covered it, or on orders from before it was recorded.
+func CustomerOrderAbsorbedFee(order CustomerOrder) string {
+	gateway, err := ParseWalletAmount(order.GatewayFee)
+	if err != nil {
+		return "0.000"
+	}
+	if fee, err := ParseWalletAmount(order.Fee); err == nil {
+		gateway.Sub(gateway, fee)
+	}
+	if gateway.Sign() < 0 {
+		gateway.SetInt64(0)
+	}
+	return FormatWalletAmount(gateway)
 }
 
 func (o CustomerOrder) creditEntry(kind, amount string, now time.Time) *CustomerCreditEntry {
@@ -713,6 +782,31 @@ func (s *FileStore) HoldCustomerOrderPayment(_ context.Context, id, detail strin
 	})
 }
 
+// MaxCustomerOrderPaymentError bounds a recorded payment error.
+const MaxCustomerOrderPaymentError = 400
+
+// noteCustomerOrderPaymentError is the rule both stores share.
+func noteCustomerOrderPaymentError(order CustomerOrder, text string, at time.Time) (CustomerOrder, bool) {
+	text = strings.TrimSpace(text)
+	if runes := []rune(text); len(runes) > MaxCustomerOrderPaymentError {
+		text = string(runes[:MaxCustomerOrderPaymentError])
+	}
+	at = at.UTC()
+	if text == "" || (order.PaymentError == text && order.PaymentErrorAt != nil && order.PaymentErrorAt.Equal(at)) {
+		return order, false
+	}
+	order.PaymentError = text
+	order.PaymentErrorAt = &at
+	return order, true
+}
+
+func (s *FileStore) NoteCustomerOrderPaymentError(_ context.Context, id, text string, at time.Time) (CustomerOrder, bool, error) {
+	return s.mutateCustomerOrder(id, func(order CustomerOrder, _ time.Time) (CustomerOrder, *CustomerCreditEntry, bool, error) {
+		next, applied := noteCustomerOrderPaymentError(order, text, at)
+		return next, nil, applied, nil
+	})
+}
+
 func (s *FileStore) CloseCustomerOrder(_ context.Context, id, status, code, detail string) (CustomerOrder, bool, error) {
 	return s.mutateCustomerOrder(id, func(order CustomerOrder, now time.Time) (CustomerOrder, *CustomerCreditEntry, bool, error) {
 		return closeCustomerOrder(order, status, code, detail, now)
@@ -884,6 +978,14 @@ func (s *CachedInstallationStore) HoldCustomerOrderPayment(ctx context.Context, 
 		return CustomerOrder{}, false, err
 	}
 	return store.HoldCustomerOrderPayment(ctx, id, detail)
+}
+
+func (s *CachedInstallationStore) NoteCustomerOrderPaymentError(ctx context.Context, id, text string, at time.Time) (CustomerOrder, bool, error) {
+	store, err := s.customerOrderStore()
+	if err != nil {
+		return CustomerOrder{}, false, err
+	}
+	return store.NoteCustomerOrderPaymentError(ctx, id, text, at)
 }
 
 func (s *CachedInstallationStore) CloseCustomerOrder(ctx context.Context, id, status, code, detail string) (CustomerOrder, bool, error) {

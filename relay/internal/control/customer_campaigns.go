@@ -101,7 +101,11 @@ type CustomerCampaign struct {
 	RewardLimit int        `json:"reward_limit"`
 	RewardUntil *time.Time `json:"reward_until,omitempty"`
 	// Rewarded counts the customers who got it, read with the campaign.
-	Rewarded  int       `json:"rewarded"`
+	Rewarded int `json:"rewarded"`
+	// AdCost is what the operator paid for it so far, in dinars (an ad's
+	// spend, a creator's fee), typed in by hand: the report divides it by
+	// the paying customers it brought. "0.000" when nobody said.
+	AdCost    string    `json:"ad_cost"`
 	CreatedBy string    `json:"created_by,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -129,6 +133,7 @@ type CustomerCampaignUpdate struct {
 	// RewardUntil sets the end; ClearRewardUntil removes it.
 	RewardUntil      *time.Time
 	ClearRewardUntil bool
+	AdCost           *string
 }
 
 // CustomerAcquisition counts the customers of one campaign or one answer,
@@ -139,6 +144,11 @@ type CustomerAcquisition struct {
 	Customers int    `json:"customers"`
 	Buyers    int    `json:"buyers"`
 	Spent     string `json:"spent"`
+	// Payers got at least one card they paid for with money through Dafa
+	// (not credit alone, not test, not review): what an ad is judged by.
+	// Paid sums what Dafa collected for their delivered cards, fees left out.
+	Payers int    `json:"payers"`
+	Paid   string `json:"paid"`
 }
 
 // CustomerCampaignStats is a campaign with its results.
@@ -149,6 +159,9 @@ type CustomerCampaignStats struct {
 	Clicks map[string]int `json:"clicks"`
 	// RewardsGiven sums the credit it gave.
 	RewardsGiven string `json:"rewards_given"`
+	// CostPerPayer is AdCost plus RewardsGiven over Payers; empty when it
+	// cost nothing or brought no payer yet.
+	CostPerPayer string `json:"cost_per_payer,omitempty"`
 }
 
 // CustomerHeardFromStats is one answer to «من أين سمعت عنا؟» with its results.
@@ -281,6 +294,20 @@ func normalizeCampaignReward(reward string) (string, bool) {
 	return FormatWalletAmount(amount), true
 }
 
+// maxCampaignAdCost bounds what one campaign may say it cost.
+var maxCampaignAdCost = big.NewRat(10_000_000, 1)
+
+func normalizeCampaignAdCost(cost string) (string, bool) {
+	if strings.TrimSpace(cost) == "" {
+		return FormatWalletAmount(new(big.Rat)), true
+	}
+	amount, err := ParseWalletAmount(cost)
+	if err != nil || amount.Sign() < 0 || amount.Cmp(maxCampaignAdCost) > 0 {
+		return "", false
+	}
+	return FormatWalletAmount(amount), true
+}
+
 func normalizeNewCampaign(campaign CustomerCampaign, now time.Time) (CustomerCampaign, error) {
 	code, ok := NormalizeCampaignCode(campaign.Code)
 	if !ok {
@@ -303,6 +330,11 @@ func normalizeNewCampaign(campaign CustomerCampaign, now time.Time) (CustomerCam
 		return CustomerCampaign{}, ErrCustomerCampaignInvalid
 	}
 	campaign.Reward = reward
+	adCost, ok := normalizeCampaignAdCost(campaign.AdCost)
+	if !ok {
+		return CustomerCampaign{}, ErrCustomerCampaignInvalid
+	}
+	campaign.AdCost = adCost
 	if campaign.RewardUntil != nil {
 		until := campaign.RewardUntil.UTC()
 		campaign.RewardUntil = &until
@@ -359,6 +391,13 @@ func applyCampaignUpdate(campaign CustomerCampaign, update CustomerCampaignUpdat
 		}
 		campaign.RewardLimit = *update.RewardLimit
 	}
+	if update.AdCost != nil {
+		adCost, ok := normalizeCampaignAdCost(*update.AdCost)
+		if !ok {
+			return CustomerCampaign{}, ErrCustomerCampaignInvalid
+		}
+		campaign.AdCost = adCost
+	}
 	switch {
 	case update.ClearRewardUntil:
 		campaign.RewardUntil = nil
@@ -387,6 +426,16 @@ func normalizeAttributionChange(change CustomerAttributionChange) CustomerAttrib
 		change.HeardFrom = ""
 	}
 	return change
+}
+
+// campaignNewSince is when a customer counts as new from: their account's
+// creation, or never for an account reopened on a known number (the zero
+// time is never within CustomerCampaignNewFor).
+func campaignNewSince(created time.Time, repeatPhone bool) time.Time {
+	if repeatPhone {
+		return time.Time{}
+	}
+	return created
 }
 
 // takesCampaign reports whether a customer created at created, with current
@@ -440,35 +489,51 @@ func campaignReward(campaign CustomerCampaign, via string) *CustomerCampaignRewa
 
 // acquisitionTally adds customers up into a [CustomerAcquisition].
 type acquisitionTally struct {
-	customers, buyers int
-	spent             *big.Rat
+	customers, buyers, payers int
+	spent, paid               *big.Rat
 }
 
-func (t *acquisitionTally) add(delivered bool, spent string) {
+// customerTally is one customer's part of a tally.
+type customerTally struct {
+	delivered, payer bool
+	spent, paid      string
+}
+
+func (t *acquisitionTally) add(c customerTally) {
 	t.customers++
-	if delivered {
+	if c.delivered {
 		t.buyers++
 	}
-	if value, ok := new(big.Rat).SetString(spent); ok {
+	if c.payer {
+		t.payers++
+	}
+	if value, ok := new(big.Rat).SetString(c.spent); ok {
 		t.spent.Add(t.spent, value)
+	}
+	if value, ok := new(big.Rat).SetString(c.paid); ok {
+		t.paid.Add(t.paid, value)
 	}
 }
 
 // result is the tally as reported; a nil tally (nobody) is zeros.
 func (t *acquisitionTally) result() CustomerAcquisition {
 	if t == nil {
-		return CustomerAcquisition{Spent: FormatWalletAmount(new(big.Rat))}
+		zero := FormatWalletAmount(new(big.Rat))
+		return CustomerAcquisition{Spent: zero, Paid: zero}
 	}
-	return CustomerAcquisition{Customers: t.customers, Buyers: t.buyers, Spent: FormatWalletAmount(t.spent)}
+	return CustomerAcquisition{
+		Customers: t.customers, Buyers: t.buyers, Spent: FormatWalletAmount(t.spent),
+		Payers: t.payers, Paid: FormatWalletAmount(t.paid),
+	}
 }
 
-func tallyInto(tallies map[string]*acquisitionTally, key string, delivered bool, spent string) {
+func tallyInto(tallies map[string]*acquisitionTally, key string, c customerTally) {
 	tally := tallies[key]
 	if tally == nil {
-		tally = &acquisitionTally{spent: new(big.Rat)}
+		tally = &acquisitionTally{spent: new(big.Rat), paid: new(big.Rat)}
 		tallies[key] = tally
 	}
-	tally.add(delivered, spent)
+	tally.add(c)
 }
 
 // campaignRewards is what each campaign's reward gave: by campaign id.
@@ -515,11 +580,13 @@ func buildCampaignReport(
 			total = new(big.Rat)
 		}
 		campaign.Rewarded = given.count
+		acquisition := byCode[campaign.Code].result()
 		report.Campaigns = append(report.Campaigns, CustomerCampaignStats{
 			CustomerCampaign:    campaign,
-			CustomerAcquisition: byCode[campaign.Code].result(),
+			CustomerAcquisition: acquisition,
 			Clicks:              counted,
 			RewardsGiven:        FormatWalletAmount(total),
+			CostPerPayer:        costPerPayer(campaign.AdCost, total, acquisition.Payers),
 		})
 	}
 	report.NoCampaign = byCode[""].result()
@@ -530,6 +597,61 @@ func buildCampaignReport(
 	}
 	report.Unanswered = byAnswer[""].result()
 	return report
+}
+
+// costPerPayer is what a campaign cost (its ad cost and the credit it gave)
+// for each customer who paid real money; empty when there is nothing to
+// divide.
+func costPerPayer(adCost string, rewards *big.Rat, payers int) string {
+	cost := new(big.Rat).Set(rewards)
+	if value, err := ParseWalletAmount(adCost); err == nil {
+		cost.Add(cost, value)
+	}
+	if payers == 0 || cost.Sign() == 0 {
+		return ""
+	}
+	return FormatWalletAmount(cost.Quo(cost, big.NewRat(int64(payers), 1)))
+}
+
+// fileCustomerTallies is each customer's part of the report, read from the
+// file store's orders in one pass.
+func (s *FileStore) fileCustomerTalliesLocked() map[string]customerTally {
+	type sums struct {
+		delivered, payer bool
+		spent, paid      *big.Rat
+	}
+	byCustomer := map[string]*sums{}
+	if orders := s.data.CustomerOrders; orders != nil {
+		for _, order := range orders.Orders {
+			if order.Status != CustomerOrderDelivered {
+				continue
+			}
+			entry := byCustomer[order.CustomerID]
+			if entry == nil {
+				entry = &sums{spent: new(big.Rat), paid: new(big.Rat)}
+				byCustomer[order.CustomerID] = entry
+			}
+			entry.delivered = true
+			if order.TestMode || order.Review {
+				continue
+			}
+			if earned, ok := new(big.Rat).SetString(CustomerOrderEarned(order)); ok {
+				entry.spent.Add(entry.spent, earned)
+			}
+			if due, err := ParseWalletAmount(order.AmountDue); err == nil && due.Sign() > 0 {
+				entry.payer = true
+				entry.paid.Add(entry.paid, due)
+			}
+		}
+	}
+	tallies := make(map[string]customerTally, len(byCustomer))
+	for id, entry := range byCustomer {
+		tallies[id] = customerTally{
+			delivered: entry.delivered, payer: entry.payer,
+			spent: entry.spent.RatString(), paid: entry.paid.RatString(),
+		}
+	}
+	return tallies
 }
 
 // --- file store ------------------------------------------------------------
@@ -697,7 +819,7 @@ func (s *FileStore) AttributeCustomer(_ context.Context, customerID string, chan
 	if found, ok := s.campaignByCodeLocked(change.CampaignCode); ok && found.Active && change.CampaignCode != "" {
 		campaign = &found
 	}
-	next := attribute(previous, change, campaign, customer.CreatedAt, now)
+	next := attribute(previous, change, campaign, campaignNewSince(customer.CreatedAt, customer.RepeatPhone), now)
 	result := CustomerAttributionResult{Attribution: next}
 	if next == previous {
 		return result, nil
@@ -753,11 +875,12 @@ func (s *FileStore) CustomerCampaignReport(_ context.Context) (CustomerCampaignR
 	}
 	byCode, byAnswer := map[string]*acquisitionTally{}, map[string]*acquisitionTally{}
 	if s.data.Customers != nil {
+		tallies := s.fileCustomerTalliesLocked()
 		for _, customer := range s.data.Customers.Customers {
-			summary := s.customerSummaryLocked(customer, now)
 			attribution := attributions[customer.ID]
-			tallyInto(byCode, attribution.CampaignCode, summary.Delivered > 0, summary.Spent)
-			tallyInto(byAnswer, attribution.HeardFrom, summary.Delivered > 0, summary.Spent)
+			tally := tallies[customer.ID]
+			tallyInto(byCode, attribution.CampaignCode, tally)
+			tallyInto(byAnswer, attribution.HeardFrom, tally)
 		}
 	}
 	return buildCampaignReport(campaigns, clicks, s.rewardsLocked(), byCode, byAnswer, now), nil

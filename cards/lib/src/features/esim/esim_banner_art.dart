@@ -14,9 +14,26 @@ const _flagSpots = [
   (-0.46, 0.78, 0.26),
 ];
 
+/// The still part of the picture, drawn once by [EsimBannerStillPainter] and
+/// shipped as an image: the globe and the eSIM card with its shadow. (The
+/// glow behind them is one gradient, drawn live by [EsimBannerGlowPainter]
+/// and never repainted: in a palette image it banded.) Drawn live, the card's shadow, the globe's clip and the glow's
+/// gradient were redrawn on every frame of the plane's flight and dropped
+/// frames on slower phones; an image costs one texture. Regenerate it with
+/// `RENDER_ESIM_BANNER=1 flutter test test/tool/esim_banner_still_test.dart`.
+const esimBannerStillAsset = 'assets/esim/banner_still.png';
+
+/// The image's side in globe radii: the globe and its outline.
+const esimBannerStillSpan = 2.04;
+
+/// The glow's radius in globe radii.
+const _glowSpan = 2.2 / 1.5;
+
 /// The eSIM picture with the flags of where people go: a globe, an eSIM card
 /// over it, a plane on its route, and the destinations' flags around them. It
-/// fills its box, which sits at the banner's end.
+/// fills its box, which sits at the banner's end. Only the route and the
+/// plane are drawn live ([EsimBannerArtPainter]); the rest is
+/// [esimBannerStillAsset].
 class EsimBannerArt extends StatelessWidget {
   const EsimBannerArt({
     super.key,
@@ -42,9 +59,28 @@ class EsimBannerArt extends StatelessWidget {
         final shown = math.min(room, countries.length);
         // Small, the flags are drawn a little larger to stay readable.
         final grow = globe < 80 ? 1.2 : 1.0;
+        final still = globe * esimBannerStillSpan;
+        final pixels = (still * MediaQuery.devicePixelRatioOf(context)).ceil();
         return Stack(
           clipBehavior: Clip.none,
           children: [
+            Positioned.fill(
+              child: CustomPaint(painter: EsimBannerGlowPainter(centre, globe)),
+            ),
+            Positioned(
+              left: centre.dx - still / 2,
+              top: centre.dy - still / 2,
+              width: still,
+              height: still,
+              child: Image.asset(
+                esimBannerStillAsset,
+                // Decoded at the size it shows, not the file's.
+                cacheWidth: pixels,
+                filterQuality: FilterQuality.medium,
+                gaplessPlayback: true,
+                excludeFromSemantics: true,
+              ),
+            ),
             Positioned.fill(
               child: RepaintBoundary(
                 child: AnimatedBuilder(
@@ -96,30 +132,26 @@ class _FlagDisc extends StatelessWidget {
     decoration: const BoxDecoration(
       shape: BoxShape.circle,
       color: Colors.white,
-      boxShadow: [
-        BoxShadow(
-          color: Color(0x73001F1B),
-          blurRadius: 10,
-          offset: Offset(0, 4),
-        ),
-      ],
+      // A hard shadow, no blur: five blurred discs were redrawn with the
+      // banner and cost more than the rest of it.
+      boxShadow: [BoxShadow(color: Color(0x4D001F1B), offset: Offset(0, 2.5))],
     ),
     child: EsimFlag(country: country, width: size),
   );
 }
 
-/// The picture's drawn part, in the mark's vocabulary (a mint card, an amber
-/// accent, the same soft shadow): a globe, an eSIM card lying over it, and a
-/// plane on a dashed route. [flight] runs from 0 to 1 as the plane arrives.
+const _amber = Color(0xFFF0A93C);
+const _mint = Color(0xFFE6F5F1);
+const _teal = Color(0xFF0F766E);
+
+/// The picture's live part: a plane on a dashed route over the globe.
+/// [flight] runs from 0 to 1 as the plane arrives. Its geometry follows the
+/// still image's ([EsimBannerStillPainter]).
 class EsimBannerArtPainter extends CustomPainter {
   const EsimBannerArtPainter({required this.flight, required this.rtl});
 
   final double flight;
   final bool rtl;
-
-  static const _amber = Color(0xFFF0A93C);
-  static const _mint = Color(0xFFE6F5F1);
-  static const _teal = Color(0xFF0F766E);
 
   /// The globe's radius in a box of [size]: it fills the box's height, and
   /// leaves room either side for the flags.
@@ -133,22 +165,123 @@ class EsimBannerArtPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final side = rtl ? 1.0 : -1.0;
     final radius = globeRadius(size) / 1.5;
-    final centre = centreOf(size);
-    _glow(canvas, centre, radius);
-    _globe(canvas, centre, radius * 1.5);
-    _route(canvas, centre, radius, side);
-    _card(canvas, centre + Offset(0, radius * 0.1), radius);
+    _route(canvas, centreOf(size), radius, side);
   }
 
-  void _glow(Canvas canvas, Offset centre, double radius) {
+  /// Where the route is at [t]: a bow rising from behind the card, over the
+  /// globe, towards the text.
+  Offset _on(double t, Offset centre, double radius, double side) {
+    final start = centre + Offset(-side * radius * 0.95, radius * 0.25);
+    final control = centre + Offset(-side * radius * 0.35, -radius * 1.85);
+    final end = centre + Offset(side * radius * 1.0, -radius * 0.95);
+    final u = 1 - t;
+    return start * (u * u) + control * (2 * u * t) + end * (t * t);
+  }
+
+  /// The plane's glyph, laid out once per size: a text layout on every
+  /// frame of the flight was its own cost.
+  static final _planes = <int, TextPainter>{};
+
+  static TextPainter _plane(double fontSize) {
+    final key = (fontSize * 4).round();
+    return _planes[key] ??= () {
+      if (_planes.length > 8) {
+        for (final old in _planes.values) {
+          old.dispose();
+        }
+        _planes.clear();
+      }
+      const icon = Icons.flight_rounded;
+      return TextPainter(
+        textDirection: TextDirection.ltr,
+        text: TextSpan(
+          text: String.fromCharCode(icon.codePoint),
+          style: TextStyle(
+            fontFamily: icon.fontFamily,
+            package: icon.fontPackage,
+            fontSize: key / 4,
+            color: Colors.white,
+          ),
+        ),
+      )..layout();
+    }();
+  }
+
+  void _route(Canvas canvas, Offset centre, double radius, double side) {
+    final dash = Paint()
+      ..color = _amber
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round;
+    const dashes = 22;
+    for (var i = 0; i < dashes; i += 2) {
+      final from = i / dashes;
+      if (from >= flight) {
+        break;
+      }
+      final to = math.min((i + 1) / dashes, flight);
+      canvas.drawLine(
+        _on(from, centre, radius, side),
+        _on(to, centre, radius, side),
+        dash,
+      );
+    }
+    final at = _on(flight, centre, radius, side);
+    final ahead = _on(math.min(flight + 0.02, 1), centre, radius, side);
+    final behind = _on(math.max(flight - 0.02, 0), centre, radius, side);
+    final heading = (ahead - behind).direction;
+    final plane = _plane(radius * 0.38);
+    canvas.save();
+    canvas.translate(at.dx, at.dy);
+    // The glyph points up.
+    canvas.rotate(heading + math.pi / 2);
+    plane.paint(canvas, Offset(-plane.width / 2, -plane.height / 2));
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(EsimBannerArtPainter oldDelegate) =>
+      oldDelegate.flight != flight || oldDelegate.rtl != rtl;
+}
+
+/// The amber glow behind the globe, centred on [centre]; painted once.
+class EsimBannerGlowPainter extends CustomPainter {
+  const EsimBannerGlowPainter(this.centre, this.globe);
+
+  final Offset centre;
+  final double globe;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final reach = globe * _glowSpan;
     canvas.drawCircle(
       centre,
-      radius * 2.2,
+      reach,
       Paint()
         ..shader = RadialGradient(
           colors: [_amber.withValues(alpha: 0.16), _amber.withValues(alpha: 0)],
-        ).createShader(Rect.fromCircle(center: centre, radius: radius * 2.2)),
+        ).createShader(Rect.fromCircle(center: centre, radius: reach)),
     );
+  }
+
+  @override
+  bool shouldRepaint(EsimBannerGlowPainter oldDelegate) =>
+      oldDelegate.centre != centre || oldDelegate.globe != globe;
+}
+
+/// The picture's still part, in the mark's vocabulary (a mint card, an amber
+/// accent, the same soft shadow): a glow, a globe and an eSIM card lying over
+/// it, centred in a square [esimBannerStillSpan] globe radii wide. It is not
+/// drawn by the app: it renders [esimBannerStillAsset].
+class EsimBannerStillPainter extends CustomPainter {
+  const EsimBannerStillPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final globe = size.shortestSide / esimBannerStillSpan;
+    final radius = globe / 1.5;
+    final centre = size.center(Offset.zero);
+    _globe(canvas, centre, globe);
+    _card(canvas, centre + Offset(0, radius * 0.1), radius);
   }
 
   void _globe(Canvas canvas, Offset centre, double radius) {
@@ -184,60 +317,6 @@ class EsimBannerArtPainter extends CustomPainter {
       );
     }
     canvas.restore();
-  }
-
-  /// Where the route is at [t]: a bow rising from behind the card, over the
-  /// globe, towards the text.
-  Offset _on(double t, Offset centre, double radius, double side) {
-    final start = centre + Offset(-side * radius * 0.95, radius * 0.25);
-    final control = centre + Offset(-side * radius * 0.35, -radius * 1.85);
-    final end = centre + Offset(side * radius * 1.0, -radius * 0.95);
-    final u = 1 - t;
-    return start * (u * u) + control * (2 * u * t) + end * (t * t);
-  }
-
-  void _route(Canvas canvas, Offset centre, double radius, double side) {
-    final dash = Paint()
-      ..color = _amber
-      ..strokeWidth = 1.8
-      ..strokeCap = StrokeCap.round;
-    const dashes = 22;
-    for (var i = 0; i < dashes; i += 2) {
-      final from = i / dashes;
-      if (from >= flight) {
-        break;
-      }
-      final to = math.min((i + 1) / dashes, flight);
-      canvas.drawLine(
-        _on(from, centre, radius, side),
-        _on(to, centre, radius, side),
-        dash,
-      );
-    }
-    final at = _on(flight, centre, radius, side);
-    final ahead = _on(math.min(flight + 0.02, 1), centre, radius, side);
-    final behind = _on(math.max(flight - 0.02, 0), centre, radius, side);
-    final heading = (ahead - behind).direction;
-    const icon = Icons.flight_rounded;
-    final plane = TextPainter(
-      textDirection: TextDirection.ltr,
-      text: TextSpan(
-        text: String.fromCharCode(icon.codePoint),
-        style: TextStyle(
-          fontFamily: icon.fontFamily,
-          package: icon.fontPackage,
-          fontSize: radius * 0.38,
-          color: Colors.white,
-        ),
-      ),
-    )..layout();
-    canvas.save();
-    canvas.translate(at.dx, at.dy);
-    // The glyph points up.
-    canvas.rotate(heading + math.pi / 2);
-    plane.paint(canvas, Offset(-plane.width / 2, -plane.height / 2));
-    canvas.restore();
-    plane.dispose();
   }
 
   /// An eSIM card: the SIM's cut corner, an amber contact plate, and the
@@ -310,6 +389,5 @@ class EsimBannerArtPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(EsimBannerArtPainter oldDelegate) =>
-      oldDelegate.flight != flight || oldDelegate.rtl != rtl;
+  bool shouldRepaint(EsimBannerStillPainter oldDelegate) => false;
 }

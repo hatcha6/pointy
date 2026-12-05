@@ -15,7 +15,8 @@ import (
 const selectCustomerOrderColumns = `id, customer_id, idempotency_key, channel, item_key, brand_key, item_name,
 	quantity, unit_price::text, total::text, credit_used::text, amount_due::text, fee::text, method, payer_hint,
 	payment_id, checkout_url, otp_attempts, status, error_code, error_detail, purchase_id, late_paid,
-	test_mode, created_at, updated_at, paid_at, completed_at, review, account, offer_id, discount::text, bundle, refunded::text`
+	test_mode, created_at, updated_at, paid_at, completed_at, review, account, offer_id, discount::text, bundle, refunded::text, gateway_fee::text,
+	payment_error, payment_error_at`
 
 func scanCustomerOrder(row pgx.Row) (CustomerOrder, error) {
 	var order CustomerOrder
@@ -26,7 +27,8 @@ func scanCustomerOrder(row pgx.Row) (CustomerOrder, error) {
 		&order.Fee, &order.Method, &order.PayerHint, &order.PaymentID, &order.CheckoutURL, &order.OTPAttempts, &order.Status,
 		&order.ErrorCode, &order.ErrorDetail, &order.PurchaseID, &order.LatePaid, &order.TestMode,
 		&order.CreatedAt, &order.UpdatedAt, &order.PaidAt, &order.CompletedAt, &order.Review, &account,
-		&order.OfferID, &order.Discount, &bundle, &order.Refunded,
+		&order.OfferID, &order.Discount, &bundle, &order.Refunded, &order.GatewayFee,
+		&order.PaymentError, &order.PaymentErrorAt,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return CustomerOrder{}, ErrCustomerOrderNotFound
@@ -51,6 +53,7 @@ func scanCustomerOrder(row pgx.Row) (CustomerOrder, error) {
 	order.CreditUsed = NormalizeWalletAmount(order.CreditUsed)
 	order.AmountDue = NormalizeWalletAmount(order.AmountDue)
 	order.Fee = NormalizeWalletAmount(order.Fee)
+	order.GatewayFee = NormalizeWalletAmount(order.GatewayFee)
 	order.CreatedAt = order.CreatedAt.UTC()
 	order.UpdatedAt = order.UpdatedAt.UTC()
 	if order.PaidAt != nil {
@@ -60,6 +63,10 @@ func scanCustomerOrder(row pgx.Row) (CustomerOrder, error) {
 	if order.CompletedAt != nil {
 		completed := order.CompletedAt.UTC()
 		order.CompletedAt = &completed
+	}
+	if order.PaymentErrorAt != nil {
+		at := order.PaymentErrorAt.UTC()
+		order.PaymentErrorAt = &at
 	}
 	return order, nil
 }
@@ -164,16 +171,16 @@ func writeCustomerOrderTx(ctx context.Context, tx pgx.Tx, order CustomerOrder, i
 		order.Fee, order.Review, customerAccountJSON(order.Account), order.OfferID, order.Discount,
 	}
 	if insert {
-		args = append(args, customerBundleJSON(order.Bundle))
+		args = append(args, customerBundleJSON(order.Bundle), NormalizeWalletAmount(order.GatewayFee))
 	}
 	if insert {
 		_, err := tx.Exec(ctx,
 			`INSERT INTO relay_customer_orders (id, customer_id, idempotency_key, channel, item_key, brand_key, item_name,
 				quantity, unit_price, total, credit_used, amount_due, method, payer_hint, payment_id, checkout_url,
 				otp_attempts, status, error_code, error_detail, purchase_id, late_paid, test_mode, created_at,
-				updated_at, paid_at, completed_at, fee, review, account, offer_id, discount, bundle)
+				updated_at, paid_at, completed_at, fee, review, account, offer_id, discount, bundle, gateway_fee)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-				$21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32::numeric, $33::jsonb)`, args...)
+				$21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32::numeric, $33::jsonb, $34::numeric)`, args...)
 		return err
 	}
 	// Only what a transition may change is written back.
@@ -253,6 +260,34 @@ func (s *PostgresStore) HoldCustomerOrderPayment(ctx context.Context, id, detail
 		next, entry, applied := holdCustomerOrderPayment(order, detail, now)
 		return next, entry, applied, nil
 	})
+}
+
+// NoteCustomerOrderPaymentError writes only its own two columns, so it
+// never races a transition's write of the rest.
+func (s *PostgresStore) NoteCustomerOrderPaymentError(ctx context.Context, id, text string, at time.Time) (CustomerOrder, bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return CustomerOrder{}, false, err
+	}
+	defer tx.Rollback(ctx)
+	order, err := scanCustomerOrder(tx.QueryRow(ctx,
+		`SELECT `+selectCustomerOrderColumns+` FROM relay_customer_orders WHERE id = $1 FOR UPDATE`, id))
+	if err != nil {
+		return CustomerOrder{}, false, err
+	}
+	next, applied := noteCustomerOrderPaymentError(order, text, at)
+	if !applied {
+		return order, false, nil
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE relay_customer_orders SET payment_error = $2, payment_error_at = $3 WHERE id = $1`,
+		id, next.PaymentError, next.PaymentErrorAt); err != nil {
+		return CustomerOrder{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return CustomerOrder{}, false, err
+	}
+	return next, true, nil
 }
 
 func (s *PostgresStore) CloseCustomerOrder(ctx context.Context, id, status, code, detail string) (CustomerOrder, bool, error) {

@@ -27,7 +27,10 @@ Render with `node render-cards.mjs` (stills, reels, or both). The output is in
 
 | Ad | Feed 4:5 (1080×1350) | Stories/Reels 9:16 (1080×1920) |
 | --- | --- | --- |
-| 1 Purchase film (24 s) | `film-purchase-feed-4x5.mp4` | `film-purchase-story-9x16.mp4` |
+| 1 Pen film A «اتصل بأمك الآن» (15 s) | `film-pen-call-feed-4x5.mp4` | `film-pen-call-story-9x16.mp4` |
+| 1 Pen film B cold open «لم تتم المكالمة» (14.3 s) | `film-pen-cold-feed-4x5.mp4` | `film-pen-cold-story-9x16.mp4` |
+| 1 Pen film C gift «أخوك بلا رصيد» (14.8 s) | `film-pen-gift-feed-4x5.mp4` | `film-pen-gift-story-9x16.mp4` |
+| 1b Purchase film (24 s), backup / retargeting | `film-purchase-feed-4x5.mp4` | `film-purchase-story-9x16.mp4` |
 | 2 Speed | `speed-feed-4x5.png` | `speed-story-9x16.png` |
 | 3 Games | `games-feed-4x5.png` | `games-story-9x16.png` |
 | 4 Money back | `refund-feed-4x5.png` | `refund-story-9x16.png` |
@@ -46,24 +49,80 @@ flip. Rendering needs the track at `public/tour/music.mp3` (not committed; see
    them in the app. Bank cards (Moamalat) almost never complete. MobiCash works.
 2. **Supplier balances.** BN Plus held 91.95 LYD on 30 Nov, so every card over
    that was greyed out. FazerCards held $0.45, and its plan ends on **7 Dec**.
-3. **Campaign codes.** Create them in the console under «الحملات» and use each
-   one's link as the ad's website URL. Customers are then counted by their first
-   paid order, per ad:
+3. **Campaign codes, one per ad.** Create them in the console under «الحملات»
+   (kind «إعلان», no reward) and use each one's link as that ad's website URL.
+   Never share a code between two ads: the report can only compare what has its
+   own code. The column «دفعوا من جيبهم» counts customers whose card was paid
+   with real money through Dafa (credit alone doesn't count), and «تكلفة الزبون
+   الدافع» divides the campaign's cost by them:
 
 | Code | Ad | Link |
 | --- | --- | --- |
-| `FBSPEED` | 1, 2 | `cards.dftr.ly/go/FBSPEED` |
+| `FBPEN` | 1 · pen film (all three variants in one flexible ad) | `cards.dftr.ly/go/FBPEN` |
+| `FBFILM` | 1b · purchase film (the A/B) | `cards.dftr.ly/go/FBFILM` |
+| `FBSPEED` | 2 · speed image | `cards.dftr.ly/go/FBSPEED` |
 | `FBGAME` | 3 | `cards.dftr.ly/go/FBGAME` |
 | `FBSAFE` | 4 | `cards.dftr.ly/go/FBSAFE` |
 | `FBGIFT` | 5 | `cards.dftr.ly/go/FBGIFT` |
 | `FBESIM` | 6 | `cards.dftr.ly/go/FBESIM` |
+
+   Placements (Facebook feed, Instagram reels, …) share their ad's link, since
+   Advantage+ sends one URL everywhere. Ads Manager's «Breakdown → Placement»
+   shows clicks and installs by placement; paid orders by placement are not
+   measurable, because an iPhone install carries no code (Apple has no deferred
+   link). To compare two placements on paid orders, run them as two ads, each
+   with its own code (`FBPEN-FB`, `FBPEN-IG`).
+
+   **Every evening**, copy each ad's «Amount spent» from Ads Manager into its
+   campaign's «ما كلّفته الحملة حتى الآن» in dinars (dollars × the rate you
+   bought them at). The report then shows the cost of each paying customer.
 
 4. **eSIM prices.** Check them the morning the eSIM ad starts. They follow the
    dollar.
 
 ## Ad copy
 
-### 1 · Purchase film — the lead ad
+### 1 · Pen film — the lead ad
+
+The "sell me this pen" rule: don't describe the product, make the viewer need
+it first. The first frame gives an order («اتصل بأمك الآن»), the call fails for
+want of credit at 2 a.m., and only then does the app appear and fix it. Half of
+viewers are gone by 11 s, so the code is on screen at 8 s and the call goes
+through at 11 s. The film works with the sound off: every beat is on screen.
+
+**Primary text**
+
+> اتصل بأمك الآن… ورصيدك صفر، والساعة الثانية ليلاً، والمحلات مغلقة؟
+> افتح دفتر كروت: اختر الكرت، وادفع بموبي كاش أو إدفع لي أو غيرها من وسائل الدفع، وانسخ الرقم السري، وعبّئ رصيدك.
+> كروت ليبيانا والمدار والإنترنت والألعاب وبطاقات الهدايا في مكان واحد.
+> حمّل التطبيق الآن.
+
+**Headline:** لا يقطع الرصيد مكالمتك. (C: أرسل كرتاً هديةً في لحظة.)
+**Description:** ترى الإجمالي قبل أن تدفع.
+**Button:** Install now / تثبيت الآن
+
+**Let Facebook do the A/B test.** Put pen films A, B, C and 1b into **one ad**
+using the flexible format (Ads Manager: Format → Flexible), each with both
+sizes. Meta then shows each person the version it predicts will work and moves
+spend to the winners by itself. Rules for reading it:
+
+- Judge on cost per first paid order (the console's «الحملات» report), not on
+  3-second views alone: a hook that stops thumbs but doesn't sell is a
+  curiosity hook, not a winner.
+- After 4 days, Ads Manager → Breakdown → By dynamic creative asset shows
+  each video's numbers. Drop any video Meta has given almost no spend; that is
+  Meta's verdict.
+- The variants test two different things on purpose: A vs B is the same story
+  with a different first second (order vs problem); A vs C is a different need
+  (yourself vs someone you love). Once a winner is clear, the next round keeps
+  its story and tests new first seconds only.
+
+Every pen film has sound effects made in-house (`make-sfx.py`, no licence) over
+the music, kept low; the end card carries the official Google Play and App
+Store badges (`public/cards/badges/`, unmodified, only faded in, per Apple's
+and Google's rules).
+
+### 1b · Purchase film
 
 **Primary text**
 
@@ -136,19 +195,43 @@ Prices as the live shelf showed them on 1 Dec 2026.
 
 - Let A run 4 days before judging it.
 - After **$15 spent with no first paid order**, pause that ad.
-- On day 8, move the $20 held back to the ad with the lowest cost per first paid
-  order (the console's «الحملات» report, not installs).
+- On day 8, move the $20 held back to the ad with the lowest «تكلفة الزبون
+  الدافع» in the console's «الحملات» report (not installs, not «اشتروا»).
 - Set A to Android because the iPhone app only sells telecom, internet and eSIM.
   An iPhone user who clicks a games ad lands on «على الموقع».
 
 ## Organic posts (same art, no spend)
 
-- Day 1: ad 1 (the film), pinned, with the Play link in the page intro.
+- Day 1: ad 1 (pen film A), pinned, with the Play link in the page intro.
 - Day 3: ad 4. Day 5: ad 3. Day 7: ask «ما الكرت الذي تريد أن نضيفه؟». Day 9: ad 5.
   Day 11: ad 6.
 - Answer every comment within the hour. In this market, trust is won in comments.
 
-## The film, shot by shot
+## The pen films, shot by shot
+
+B (cold) opens on the failure itself (glitch at frame 0, «لم تتم المكالمة.»)
+and runs the same story 0.7 s sooner. C (gift) opens on a chat: the brother's
+«نفد رصيدي وأنا في الطريق», typing, «أرسل لي كرت ليبيانا من فضلك»; the
+purchase ends on «أرسلها هدية» and he replies «وصل! شكراً يا أخي» at 11 s.
+The chat is drawn in our own style, not as WhatsApp or Messenger.
+
+A (call) is built in `src/cards/pen/` (`CallScreen.tsx` = the call, drawn in our own style,
+not a copy of a phone maker's or Libyana's screen, since Meta rejects ads that
+fake system UI; `PenFilm.tsx` = the cue sheet). 30 fps, 450 frames. One phone
+stays on screen from the first frame to the end card. Scenes change by spinning
+it half a turn with a light streak, so it reads as one continuous moment.
+
+| Time | Shot |
+| --- | --- |
+| 0–1.3 s | First frame already moving: the phone close up, calling «أمي», rings pulsing. «اتصل بأمك الآن.» |
+| 1.3–3.3 s | The call fails: RGB-split glitch, shake, red light. «لم تتم المكالمة: رصيدك لا يكفي», 0.00 د.ل, clock 2:14. «رصيدك صفر، والمحلات مغلقة.» |
+| 2.9–3.7 s | «الحل في جيبك.» The phone spins into the app. |
+| 3.7–9.4 s | Steps ١ اختر · ٢ ادفع · ٣ انسخ light up as it happens: Libyana, 10 دينار, اشترِ, موبي كاش (fee 0.21, total 10.21), ادفع, the card flips to the code on the music drop (7.8 s), نسخ. |
+| 9.4–10.9 s | Spin back to the call. «عبّئ رصيدك.» 120 and the code type in; «تمت تعبئة رصيدك: 10.00 د.ل». |
+| 10.9–12.4 s | Green light, the call connects, a voice waveform. «وعادت المكالمة.» |
+| 12.4–15 s | The shelf fans out, the logo, «كروتك، في ثوانٍ.», the payment line with «وغيرها من وسائل الدفع», and where to get the app. |
+
+## The purchase film, shot by shot
 
 Built in `src/cards/film/` (`screens.tsx` = the app's screens rebuilt from the
 store screenshots, `Film.tsx` = the cue sheet). 30 fps, 720 frames.
