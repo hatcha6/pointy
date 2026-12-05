@@ -13,11 +13,10 @@ import 'micro.dart';
 class MethodMark extends StatelessWidget {
   const MethodMark({
     super.key,
-    required PaymentMethod method,
+    required PaymentMethod this._method,
     this.width = 48,
     this.height = 32,
-  }) : _method = method,
-       _provider = null;
+  }) : _provider = null;
 
   /// The mark of a [provider] alone: a wallet kept from an earlier payment,
   /// with no method read for it.
