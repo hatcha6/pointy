@@ -45,6 +45,11 @@ type Ref struct {
 	// supplier's price for the card, converted to dinars, is above it, that
 	// supplier is not bought from. Empty: no guard.
 	MaxCost string `json:"max_cost,omitempty"`
+	// MaxQuantity is the most cards of it the supplier sells in one order;
+	// 0 is no limit of its own. BN Plus caps some cards (Xbox Turkey: one per
+	// order) without saying so in its API, and refuses a bigger order as
+	// "codes receiving failed" (2026-12-09), so the catalog says it.
+	MaxQuantity int `json:"max_quantity,omitempty"`
 	// Name is the supplier's own name for the card, filled from its offers at
 	// run time. BN Plus's order history names cards rather than numbering
 	// them, so this is how a lost purchase is found again.
@@ -163,17 +168,21 @@ func parseBNPlusRef(raw json.RawMessage) (Ref, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var block struct {
-		Key     string `json:"key"`
-		CardID  int64  `json:"card_id"`
-		MaxCost string `json:"max_cost"`
+		Key         string `json:"key"`
+		CardID      int64  `json:"card_id"`
+		MaxCost     string `json:"max_cost"`
+		MaxQuantity int    `json:"max_quantity"`
 	}
 	if err := decoder.Decode(&block); err != nil {
-		return Ref{}, fmt.Errorf("bnplus takes key, card_id and max_cost: %v", err)
+		return Ref{}, fmt.Errorf("bnplus takes key, card_id, max_cost and max_quantity: %v", err)
 	}
 	if block.CardID <= 0 {
 		return Ref{}, errors.New("bnplus needs card_id, the card's id at BN Plus")
 	}
-	ref := Ref{Supplier: SupplierBNPlus, ID: strconv.FormatInt(block.CardID, 10)}
+	if block.MaxQuantity < 0 {
+		return Ref{}, errors.New("max_quantity must be a positive number of cards (leave it out for no limit)")
+	}
+	ref := Ref{Supplier: SupplierBNPlus, ID: strconv.FormatInt(block.CardID, 10), MaxQuantity: block.MaxQuantity}
 	maxCost, err := parseMaxCost(block.MaxCost)
 	if err != nil {
 		return Ref{}, err

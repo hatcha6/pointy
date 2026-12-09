@@ -103,6 +103,8 @@ flutter:
     # The eSIM banner's still picture, rendered by
     # test/tool/esim_banner_still_test.dart (features/esim/esim_banner_art.dart).
     - assets/esim/
+    # The temp mail's still picture (features/temp_mail/mail_banner_art.dart).
+    - assets/temp_mail/
     # The privacy policy and terms of use, one file per language
     # (features/legal/legal_document.dart).
     - assets/legal/

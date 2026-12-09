@@ -390,14 +390,39 @@ func (s HTTPServer) handleCustomerCatalog(w http.ResponseWriter, r *http.Request
 			"channel must be one of "+strings.Join(customerChannels, ", "), nil)
 		return
 	}
-	store, ok := s.customerVoucherStore(w)
+	store, catalog, ok := s.customerCatalogFor(w, r, channel)
 	if !ok {
 		return
+	}
+	if r.URL.Query().Get("part") == "first" {
+		catalog = catalog.firstPart()
+	}
+	etag := `"` + catalog.Version + `"`
+	if notModifiedCatalog(w, r, etag) {
+		return
+	}
+	// The same catalog goes to every caller of the channel: encoded and
+	// gzipped once per version, not at every request.
+	// Keyed by the store too: two relays in one process (tests) keep apart.
+	answer, err := encodedCatalogs.get(fmt.Sprintf("%p|%s", store, etag), func() any { return catalog })
+	if err != nil {
+		s.customerInternalError(w, "customer catalog encode failed", err)
+		return
+	}
+	writeEncodedJSON(w, r, answer)
+}
+
+// customerCatalogFor is the shelf a request is answered with: its channel's,
+// with or without cards sent to an account, and the review account's bundles.
+func (s HTTPServer) customerCatalogFor(w http.ResponseWriter, r *http.Request, channel string) (control.VoucherStore, CustomerCatalogView, bool) {
+	store, ok := s.customerVoucherStore(w)
+	if !ok {
+		return nil, CustomerCatalogView{}, false
 	}
 	view, err := s.voucherShopView(r.Context(), store)
 	if err != nil {
 		s.customerInternalError(w, "customer catalog read failed", err)
-		return
+		return nil, CustomerCatalogView{}, false
 	}
 	if !wantsAccountBrands(r) {
 		// An app that cannot ask for an account is not shown cards sent to one.
@@ -411,10 +436,12 @@ func (s HTTPServer) handleCustomerCatalog(w http.ResponseWriter, r *http.Request
 	if review {
 		catalog.Version = reviewCatalogVersion(catalog.Version)
 	}
-	if r.URL.Query().Get("part") == "first" {
-		catalog = catalog.firstPart()
-	}
-	etag := `"` + catalog.Version + `"`
+	return store, catalog, true
+}
+
+// notModifiedCatalog sets a shelf answer's tag and caching, and answers 304
+// when the caller holds it already.
+func notModifiedCatalog(w http.ResponseWriter, r *http.Request, etag string) bool {
 	w.Header().Set("ETag", etag)
 	// A signed request may be answered for its customer: never stored for
 	// anyone else, and no shared cache keys it by the URL alone.
@@ -426,17 +453,9 @@ func (s HTTPServer) handleCustomerCatalog(w http.ResponseWriter, r *http.Request
 	}
 	if match := strings.TrimSpace(r.Header.Get("If-None-Match")); match != "" && match == etag {
 		w.WriteHeader(http.StatusNotModified)
-		return
+		return true
 	}
-	// The same catalog goes to every caller of the channel: encoded and
-	// gzipped once per version, not at every request.
-	// Keyed by the store too: two relays in one process (tests) keep apart.
-	answer, err := encodedCatalogs.get(fmt.Sprintf("%p|%s", store, etag), func() any { return catalog })
-	if err != nil {
-		s.customerInternalError(w, "customer catalog encode failed", err)
-		return
-	}
-	writeEncodedJSON(w, r, answer)
+	return false
 }
 
 // handleCustomerImage serves GET /v1/customers/images/{sha256}: a brand logo

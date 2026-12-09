@@ -500,6 +500,16 @@ func runServer(args []string) error {
 		envString("POINTY_RELAY_CUSTOMER_OTP_TEMPLATE", ""),
 		"approved Resala template id the «دفتر كروت» sign-in codes go out with ($1 = the code, $2 = the Android app hash); empty turns customer sign-in off",
 	)
+	customerOTPTemplateEN := flags.String(
+		"customer-otp-template-en",
+		envString("POINTY_RELAY_CUSTOMER_OTP_TEMPLATE_EN", ""),
+		"approved Resala template id for the sign-in code in English (the same variables); empty sends English customers the Arabic one",
+	)
+	customerOTPTemplateFR := flags.String(
+		"customer-otp-template-fr",
+		envString("POINTY_RELAY_CUSTOMER_OTP_TEMPLATE_FR", ""),
+		"approved Resala template id for the sign-in code in French (the same variables); empty sends French customers the Arabic one",
+	)
 	customerAndroidAppHash := flags.String(
 		"customer-android-app-hash",
 		envString("POINTY_RELAY_CUSTOMER_ANDROID_APP_HASH", ""),
@@ -574,6 +584,11 @@ func runServer(args []string) error {
 		"customer-unpaid-reminders",
 		envBool("POINTY_RELAY_CUSTOMER_UNPAID_REMINDERS", true),
 		"push one reminder, in the day in Libya, to a card-app customer whose order was written off unpaid (at most once a week each); false turns it off",
+	)
+	customerMarketingPushCap := flags.Int(
+		"customer-marketing-push-cap",
+		envInt("POINTY_RELAY_CUSTOMER_MARKETING_PUSH_CAP", relayserver.DefaultCustomerMarketingPushCap),
+		"marketing pushes (audiences, offers, automatic nudges) one card-app customer gets in a week at most; 0 turns the cap off",
 	)
 	customerWebOrigins := flags.String(
 		"customer-web-origins",
@@ -1091,6 +1106,7 @@ func runServer(args []string) error {
 	}
 	customerConfig, customerWarnings, err := buildCustomerConfig(customerSettings{
 		OTPTemplate:       *customerOTPTemplate,
+		OTPTemplates:      map[string]string{"en": *customerOTPTemplateEN, "fr": *customerOTPTemplateFR},
 		AndroidAppHash:    *customerAndroidAppHash,
 		TestMode:          *customerOTPTestMode,
 		CodeTTL:           *customerOTPTTL,
@@ -1763,6 +1779,7 @@ func runServer(args []string) error {
 		OpenSERPRegion:            strings.TrimSpace(*openSERPRegion),
 		ImageSearchRequestTimeout: *imageSearchRequestTimeout,
 	}
+	baseHTTPHandler.CustomerMarketingPushCap = customerMarketingPushCap
 	if redisClient != nil {
 		// Assigned only when set: a nil client in the interface would not
 		// read as "no Redis".
@@ -2024,6 +2041,14 @@ func runServer(args []string) error {
 			// same day, that the card is still a tap away.
 			unpaidReminders := &relayserver.CustomerUnpaidReminders{Server: baseHTTPHandler, Interval: 5 * time.Minute, Logger: logger}
 			go unpaidReminders.Run(ctx)
+		}
+		if _, ok := store.(control.CustomerEngagementStore); ok && baseHTTPHandler.CustomerPush != nil {
+			// Notifications sent at each customer's own hour go out as
+			// their hour comes; automatic nudges choose who is due one.
+			scheduled := &relayserver.CustomerScheduledPushes{Server: baseHTTPHandler, Interval: time.Minute, Logger: logger}
+			go scheduled.Run(ctx)
+			nudges := &relayserver.CustomerNudges{Server: baseHTTPHandler, Interval: 15 * time.Minute, Logger: logger}
+			go nudges.Run(ctx)
 		}
 		if len(voucherConfig.Suppliers) > 0 && voucherConfig.SyncInterval > 0 {
 			offerSync := &relayserver.VoucherOfferSync{

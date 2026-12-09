@@ -1708,6 +1708,109 @@ UPDATE relay_customer_otps o SET had_account = true
 		OR EXISTS (SELECT 1 FROM relay_customers c WHERE c.phone = o.phone);
 `,
 	},
+	{
+		version: 60,
+		name:    "customer engagement",
+		sql: `
+-- «دفتر كروت» engagement (control/customer_engagement.go). Expand only: new
+-- tables and defaulted columns a relay from before never reads.
+-- One row per customer per push, whatever sent it: the weekly cap on
+-- marketing pushes counts these.
+CREATE TABLE IF NOT EXISTS relay_customer_pushes (
+	customer_id text NOT NULL,
+	kind text NOT NULL,
+	class text NOT NULL,
+	title text NOT NULL DEFAULT '',
+	at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS relay_customer_pushes_customer_idx ON relay_customer_pushes (customer_id, class, at DESC);
+CREATE INDEX IF NOT EXISTS relay_customer_pushes_at_idx ON relay_customer_pushes (at);
+-- Pushes waiting for each customer's own hour; claimed once, by one node.
+CREATE TABLE IF NOT EXISTS relay_customer_scheduled_pushes (
+	id text PRIMARY KEY,
+	customer_id text NOT NULL,
+	notification_id text NOT NULL DEFAULT '',
+	kind text NOT NULL,
+	class text NOT NULL,
+	title text NOT NULL,
+	body text NOT NULL,
+	link text NOT NULL DEFAULT '',
+	campaign text NOT NULL DEFAULT '',
+	due_at timestamptz NOT NULL,
+	claimed_at timestamptz,
+	outcome text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS relay_customer_scheduled_pushes_due_idx
+	ON relay_customer_scheduled_pushes (due_at) WHERE claimed_at IS NULL;
+-- The operator's mode for each automatic nudge, and what each one did.
+CREATE TABLE IF NOT EXISTS relay_customer_nudge_rules (
+	key text PRIMARY KEY,
+	mode text NOT NULL CHECK (mode IN ('off', 'shadow', 'live')),
+	updated_by text NOT NULL DEFAULT '',
+	updated_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS relay_customer_nudges (
+	id text PRIMARY KEY,
+	rule text NOT NULL,
+	customer_id text NOT NULL,
+	brand text NOT NULL DEFAULT '',
+	outcome text NOT NULL,
+	created_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS relay_customer_nudges_created_idx ON relay_customer_nudges (created_at DESC);
+-- A notification sent at each customer's own hour, and the customers the
+-- weekly marketing cap left out of it.
+ALTER TABLE relay_customer_notifications ADD COLUMN IF NOT EXISTS scheduled integer NOT NULL DEFAULT 0;
+ALTER TABLE relay_customer_notifications ADD COLUMN IF NOT EXISTS capped integer NOT NULL DEFAULT 0;
+-- An operator's "handled" on a customer in a follow-up queue.
+CREATE TABLE IF NOT EXISTS relay_customer_queue_marks (
+	queue text NOT NULL,
+	customer_id text NOT NULL,
+	note text NOT NULL DEFAULT '',
+	actor text NOT NULL DEFAULT '',
+	handled_at timestamptz NOT NULL,
+	PRIMARY KEY (queue, customer_id)
+);
+`,
+	},
+	{
+		version: 61,
+		name:    "catalog translations",
+		sql: `
+-- The «دفتر كروت» catalog in English and French (control/catalog_translations.go).
+-- Expand only: a new table a relay from before never reads, and the catalog
+-- it serves stays Arabic as it always was.
+CREATE TABLE IF NOT EXISTS relay_catalog_translations (
+	id text NOT NULL,
+	lang text NOT NULL,
+	text text NOT NULL,
+	source_hash text NOT NULL DEFAULT '',
+	actor text NOT NULL DEFAULT '',
+	updated_at timestamptz NOT NULL,
+	PRIMARY KEY (id, lang)
+);
+`,
+	},
+	{
+		version: 62,
+		name:    "customer session language",
+		sql: `
+-- The app's language on each signed-in device (control/customer_language.go):
+-- what pushes and order names are written in. Expand only: a relay from
+-- before neither reads nor writes it, and '' is Arabic, as everything was.
+ALTER TABLE relay_customer_sessions ADD COLUMN IF NOT EXISTS language text NOT NULL DEFAULT '';
+`,
+	},
+	{
+		version: 63,
+		name:    "scheduled push languages",
+		sql: `
+-- A scheduled push's title and body in the app's other languages
+-- (ScheduledCustomerPush.Texts): {"en": {"title", "body"}, ...}. Expand only:
+-- a relay from before writes none and sends the Arabic columns, as it did.
+ALTER TABLE relay_customer_scheduled_pushes ADD COLUMN IF NOT EXISTS texts jsonb NOT NULL DEFAULT '{}';
+`,
+	},
 }
 
 // migrationsAdvisoryLockKey serializes concurrent migrators (e.g. autoscaled

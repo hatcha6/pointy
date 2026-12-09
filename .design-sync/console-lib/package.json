@@ -1,0 +1,8 @@
+{
+  "name": "daftar-admin-console",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Design-sync library entry over relay/console-ui's real components. Dev-only; never built into the console.",
+  "types": "index.ts",
+  "module": "index.ts"
+}

@@ -103,6 +103,62 @@ var esimAccessRegions = map[string]string{
 	"SAS": "جنوب آسيا", "SEA": "جنوب شرق آسيا", "USCA": "أمريكا وكندا",
 }
 
+// esimAccessRegionWords names those regions in the app's other languages.
+var esimAccessRegionWords = map[string]map[string]string{
+	"en": {
+		"AF": "Africa", "AS": "Asia", "AS-5": "Central Asia", "CA": "Central Asia",
+		"AUNZ": "Australia and New Zealand", "EU-7": "Balkans", "CB": "Caribbean",
+		"CN": "China, Hong Kong and Macau", "CNHK": "China and Hong Kong",
+		"CNJPKR": "China, Japan and South Korea", "EU": "Europe", "EU-43": "Europe and Morocco",
+		"SAAEQAKWOMBH": "Gulf countries", "ME-6": "Gulf countries", "GL": "Global",
+		"JPKR": "Japan and South Korea", "ME": "Middle East", "ME-12": "Middle East and North Africa",
+		"NA": "North America", "OCE": "Oceania", "SA": "South America",
+		"SAS": "South Asia", "SEA": "Southeast Asia", "USCA": "USA and Canada",
+	},
+	"fr": {
+		"AF": "Afrique", "AS": "Asie", "AS-5": "Asie centrale", "CA": "Asie centrale",
+		"AUNZ": "Australie et Nouvelle-Zélande", "EU-7": "Balkans", "CB": "Caraïbes",
+		"CN": "Chine, Hong Kong et Macao", "CNHK": "Chine et Hong Kong",
+		"CNJPKR": "Chine, Japon et Corée du Sud", "EU": "Europe", "EU-43": "Europe et Maroc",
+		"SAAEQAKWOMBH": "Pays du Golfe", "ME-6": "Pays du Golfe", "GL": "Monde",
+		"JPKR": "Japon et Corée du Sud", "ME": "Moyen-Orient", "ME-12": "Moyen-Orient et Afrique du Nord",
+		"NA": "Amérique du Nord", "OCE": "Océanie", "SA": "Amérique du Sud",
+		"SAS": "Asie du Sud", "SEA": "Asie du Sud-Est", "USCA": "États-Unis et Canada",
+	},
+}
+
+// esimAccessRegionNames is esimAccessRegionName in the app's other languages;
+// a language without words for the region is left out (the Arabic stands).
+func esimAccessRegionNames(region string, codes []string) map[string]string {
+	family, _, _ := strings.Cut(region, "-")
+	out := map[string]string{}
+	for _, lang := range control.CustomerLanguages[1:] {
+		words := esimAccessRegionWords[lang]
+		name := firstNonEmpty(words[region], words[family])
+		if name != "" {
+			if len(codes) > 3 {
+				name += " · " + esimCountriesIn(lang, len(codes))
+			}
+			out[lang] = name
+			continue
+		}
+		if len(codes) < 2 || len(codes) > 3 {
+			continue
+		}
+		names := make([]string, 0, len(codes))
+		for _, code := range codes {
+			names = append(names, esimPlaceName(lang, "", code, nil))
+		}
+		if !containsString(names, "") {
+			out[lang] = strings.Join(names, inLanguage(lang, " و", " and ", " et "))
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // arabicCountries counts countries the way Arabic does: "3 دول", "33 دولة".
 func arabicCountries(count int) string {
 	if count%100 >= 3 && count%100 <= 10 {
@@ -228,6 +284,7 @@ func shapeESIMAccessCatalog(packages []esimaccess.Package) esimCatalog {
 			continue
 		}
 		var key, name, kind, country string
+		var names map[string]string
 		if len(codes) == 1 {
 			country, kind = codes[0], esimKindLocal
 			english := ""
@@ -244,6 +301,7 @@ func shapeESIMAccessCatalog(packages []esimaccess.Package) esimCatalog {
 				continue
 			}
 			name, kind, key = named, esimKindRegional, "ea-"+strings.ToLower(region)
+			names = esimAccessRegionNames(region, esimAccessNamed(codes))
 			if strings.HasPrefix(region, "GL") {
 				kind = esimKindGlobal
 			}
@@ -253,7 +311,7 @@ func shapeESIMAccessCatalog(packages []esimaccess.Package) esimCatalog {
 		}
 		destination := byKey[key]
 		if destination == nil {
-			destination = &esimDestination{Key: key, Kind: kind, Country: country, Name: name, Plans: []esimPlan{}}
+			destination = &esimDestination{Key: key, Kind: kind, Country: country, Name: name, Names: names, Plans: []esimPlan{}}
 			byKey[key], countries[key] = destination, map[string]esimCountry{}
 		}
 		for _, location := range source.Locations {

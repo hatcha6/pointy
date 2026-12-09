@@ -72,22 +72,22 @@ void main() {
     expect(find.text('الإعدادات'), findsOneWidget);
     expect(find.text('حماية الرموز'), findsOneWidget);
     expect(find.text('المظهر'), findsOneWidget);
-    // No language row yet: the catalog only speaks Arabic.
-    expect(find.text('اللغة'), findsNothing);
-    expect(find.text('English'), findsNothing);
+    // The language row: the catalog comes in English and French too.
+    expect(find.text('اللغة'), findsOneWidget);
+    expect(find.text('English'), findsOneWidget);
   });
 
-  testWidgets('a language an earlier build saved still opens in Arabic', (
+  testWidgets('choosing English turns the app English, left to right', (
     tester,
   ) async {
     final (settings, _) = await openAccount(tester);
     settings.setLanguage('en');
     await tester.pumpAndSettle();
-    expect(find.text('حسابي'), findsWidgets);
-    expect(find.text('Account'), findsNothing);
+    expect(find.text('Account'), findsWidgets);
+    expect(find.text('حسابي'), findsNothing);
     expect(
-      Directionality.of(tester.element(find.text('الإعدادات'))),
-      TextDirection.rtl,
+      Directionality.of(tester.element(find.text('Settings'))),
+      TextDirection.ltr,
     );
   });
 

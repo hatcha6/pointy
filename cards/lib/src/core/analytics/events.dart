@@ -3,6 +3,7 @@ import '../../data/models/campaign.dart';
 import '../../data/models/catalog.dart';
 import '../../data/models/offer.dart';
 import '../../data/models/order.dart';
+import '../../data/models/temp_mail.dart';
 import '../money.dart';
 import 'analytics.dart';
 
@@ -203,6 +204,53 @@ extension CardsEvents on Analytics {
   void signedOut() => capture('signed_out');
 
   void accountDeleted() => capture('account_deleted');
+
+  // «بريد مؤقت» (features/temp_mail). Never the address, a mail's words or a
+  // code: only that something happened, and the sender's site
+  // (`instagram.com`), which is what tells which sign-ups it serves.
+
+  /// The box's page opened, from [source]: home, link, notice.
+  void tempMailOpened(String source) =>
+      capture('temp_mail_opened', {'source': source});
+
+  void tempMailCreated({required Duration took}) =>
+      capture('temp_mail_created', {'ms': took.inMilliseconds});
+
+  void tempMailCreateFailed(String errorCode) =>
+      capture('temp_mail_create_failed', {'error_code': errorCode});
+
+  void tempMailAddressCopied() => capture('temp_mail_address_copied');
+
+  /// A mail arrived while the app was open, [after] the box was made.
+  void tempMailReceived(MailSummary mail, {required Duration after}) =>
+      capture('temp_mail_received', {
+        'site': mail.from.site,
+        'has_code': mail.code != null,
+        'seconds': after.inSeconds,
+      });
+
+  void tempMailMessageOpened(MailSummary mail) => capture(
+    'temp_mail_message_opened',
+    {'site': mail.from.site, 'has_code': mail.code != null},
+  );
+
+  /// A code copied, from [from]: row, message, notice.
+  void tempMailCodeCopied(String from) =>
+      capture('temp_mail_code_copied', {'from': from});
+
+  void tempMailLinkOpened({required bool action}) =>
+      capture('temp_mail_link_opened', {'action': action});
+
+  /// The box ended: deleted, expired, replaced, gone (at mail.tm).
+  void tempMailEnded(String reason) =>
+      capture('temp_mail_ended', {'reason': reason});
+
+  // Language.
+
+  /// The customer switched the app's language from [from] to [to]. Every
+  /// event carries the language itself (`lang`, see followLanguage).
+  void languageChanged({required String from, required String to}) =>
+      capture('language_changed', {'from': from, 'to': to});
 
   // Notifications.
 

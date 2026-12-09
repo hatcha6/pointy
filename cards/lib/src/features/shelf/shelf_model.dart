@@ -10,6 +10,7 @@ import '../../data/models/order.dart';
 import '../../data/repositories/auth_repository.dart';
 import '../../data/repositories/catalog_repository.dart';
 import '../../data/repositories/orders_repository.dart';
+import '../../data/settings/app_settings.dart';
 import '../../core/analytics/events.dart';
 
 /// One card the customer bought before and can buy again in one tap.
@@ -19,10 +20,42 @@ typedef BuyAgain = ({CardBrand brand, CardItem item});
 /// the category filter, and for a signed-in customer their credit and what
 /// they bought before.
 class ShelfModel extends ChangeNotifier {
-  ShelfModel({required this.catalog, required this.orders, required this.auth})
-    : _signedInAs = auth.session.value?.customerId {
+  ShelfModel({
+    required this.catalog,
+    required this.orders,
+    required this.auth,
+    this.settings,
+  }) : _signedInAs = auth.session.value?.customerId {
     auth.session.addListener(_onSession);
     orders.shelfStale.addListener(_onShelfStale);
+    settings?.addListener(_onSettings);
+  }
+
+  /// The customer's choices: the shelf follows their language.
+  final AppSettings? settings;
+
+  String get _language => settings?.locale.languageCode ?? 'ar';
+
+  /// The language changed: the shelf shows in it at once with the words kept
+  /// on this phone, then with the relay's.
+  void _onSettings() {
+    final lang = _language;
+    if (lang == catalog.language) {
+      return;
+    }
+    unawaited(_switchLanguage(lang));
+  }
+
+  Future<void> _switchLanguage(String lang) async {
+    await catalog.useLanguage(lang);
+    if (catalog.language != lang) {
+      return;
+    }
+    if (catalog.current case final shown?) {
+      shelf = shown;
+      notifyListeners();
+    }
+    await _refreshShelf();
   }
 
   void _onShelfStale() => unawaited(_refreshShelf());
@@ -59,6 +92,7 @@ class ShelfModel extends ChangeNotifier {
   bool get partial => shelf.partial;
 
   Future<void> load() async {
+    await catalog.useLanguage(_language);
     final saved = await catalog.cached();
     if (saved != null) {
       shelf = saved;
@@ -177,6 +211,7 @@ class ShelfModel extends ChangeNotifier {
     _searched?.cancel();
     auth.session.removeListener(_onSession);
     orders.shelfStale.removeListener(_onShelfStale);
+    settings?.removeListener(_onSettings);
     super.dispose();
   }
 

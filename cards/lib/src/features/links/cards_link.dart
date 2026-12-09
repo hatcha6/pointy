@@ -18,6 +18,8 @@ import 'package:flutter/foundation.dart';
 /// | `/esim/turkey/ea.PTR1G7`           | one plan, open over its destination  |
 /// | `/esims/8944…`                     | one of the customer's eSIMs          |
 /// | `/offers`                          | the customer's offers                |
+/// | `/mail`                            | «بريد مؤقت», the throwaway mailbox     |
+/// | `/mail/<id>`                       | one mail in it (an arrival's banner) |
 /// | `/privacy`, `/terms`, `/about`     | the legal pages and «عن التطبيق»       |
 ///
 /// Anything else (an old or mistyped address) opens the shelf. Extra query
@@ -64,6 +66,7 @@ sealed class CardsLink {
       'esims' when second() != null => EsimLink(second()!),
       'esims' => const TabLink(CardsTab.myCards),
       'offers' => const OffersLink(),
+      'mail' => MailLink(message: second()),
       'privacy' => const PageLink(LinkedPage.privacy),
       'terms' => const PageLink(LinkedPage.terms),
       'about' => const PageLink(LinkedPage.about),
@@ -249,6 +252,29 @@ final class OffersLink extends CardsLink {
 
   @override
   int get hashCode => location.hashCode;
+}
+
+/// «بريد مؤقت», or one mail in it. A mail's id means something only on the
+/// phone that holds the box: anywhere else the box's page opens alone.
+final class MailLink extends CardsLink {
+  const MailLink({this.message, this.source = 'link'});
+
+  final String? message;
+
+  /// What opened it, for analytics: a `link`, or a mail's banner (`notice`).
+  /// Not part of the address.
+  final String source;
+
+  @override
+  String get location =>
+      message == null ? '/mail' : '/mail/${Uri.encodeComponent(message!)}';
+
+  @override
+  bool operator ==(Object other) =>
+      other is MailLink && other.message == message;
+
+  @override
+  int get hashCode => Object.hash(MailLink, message);
 }
 
 enum LinkedPage { privacy, terms, about }

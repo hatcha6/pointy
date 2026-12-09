@@ -43,9 +43,13 @@ const CardOrders = lazy(() => import("./pages/cards/CustomerOrders").then((m) =>
 const CardReports = lazy(() => import("./pages/cards/Reports").then((m) => ({ default: m.Reports })));
 const CardCampaigns = lazy(() => import("./pages/cards/Campaigns").then((m) => ({ default: m.Campaigns })));
 const CardShelf = lazy(() => import("./pages/cards/Shelf").then((m) => ({ default: m.Shelf })));
+const CardTranslations = lazy(() => import("./pages/cards/Translations").then((m) => ({ default: m.Translations })));
 const CardBundles = lazy(() => import("./pages/cards/Bundles").then((m) => ({ default: m.Bundles })));
 const CardEsimPromos = lazy(() => import("./pages/cards/EsimPromos").then((m) => ({ default: m.EsimPromos })));
 const CardSegments = lazy(() => import("./pages/cards/Segments").then((m) => ({ default: m.Segments })));
+const CardPersonas = lazy(() => import("./pages/cards/Personas").then((m) => ({ default: m.Personas })));
+const CardFollowUps = lazy(() => import("./pages/cards/FollowUps").then((m) => ({ default: m.FollowUps })));
+const CardNudges = lazy(() => import("./pages/cards/Nudges").then((m) => ({ default: m.Nudges })));
 const CardOfferBuilder = lazy(() => import("./pages/cards/OfferBuilder").then((m) => ({ default: m.OfferBuilder })));
 const CardOffers = lazy(() => import("./pages/cards/Offers").then((m) => ({ default: m.Offers })));
 const CardNotifications = lazy(() => import("./pages/cards/Notifications").then((m) => ({ default: m.Notifications })));
@@ -126,6 +130,8 @@ function Page({ path }: { path: string }) {
       return <CardNotifications />;
     case "/cards/shelf":
       return <CardShelf />;
+    case "/cards/translations":
+      return <CardTranslations />;
     case "/cards/esim-promos":
       return <CardEsimPromos />;
     case "/cards/bundles":
@@ -134,6 +140,12 @@ function Page({ path }: { path: string }) {
       return <CardCampaigns />;
     case "/cards/segments":
       return <CardSegments />;
+    case "/cards/personas":
+      return <CardPersonas />;
+    case "/cards/follow-ups":
+      return <CardFollowUps />;
+    case "/cards/nudges":
+      return <CardNudges />;
     case "/cards/offers":
       return <CardOffers />;
     case "/cards/offers/new":

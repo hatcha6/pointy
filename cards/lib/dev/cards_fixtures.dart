@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import '../src/features/temp_mail/temp_mail_model.dart';
+import 'catalog_v2_fixture.dart';
 import '../src/core/push/push.dart';
 import '../src/config.dart';
 import '../src/data/api/relay_api.dart';
@@ -714,6 +716,27 @@ http.Client fixtureRelay({
       return played;
     }
     switch ((request.method, path)) {
+      case ('GET', '/v2/customers/catalog' || '/v2/customers/catalog/strings')
+          when shelf != null:
+        if (scripted != null && path == '/v2/customers/catalog') {
+          // Scripted orders price from the v1 shelf, words and all.
+          final v1 = await http.Response.fromStream(
+            await shelf.send(
+              http.Request(
+                'GET',
+                request.url.replace(
+                  path: '/v1/customers/catalog',
+                  queryParameters: {...request.url.queryParameters}
+                    ..remove('part'),
+                ),
+              ),
+            ),
+          );
+          scripted.learnShelf(v1.body);
+        }
+        return http.Response.fromStream(
+          await shelf.send(http.Request('GET', request.url)),
+        );
       case ('GET', '/v1/customers/catalog') when shelf != null:
         final answer = await http.Response.fromStream(
           await shelf.send(http.Request('GET', request.url)),
@@ -722,6 +745,21 @@ http.Client fixtureRelay({
         return answer;
       case ('GET', '/v1/customers/catalog'):
         return json(catalog);
+      case ('GET', '/v2/customers/catalog'):
+        final lang = request.url.queryParameters['lang'] ?? 'ar';
+        if (request.url.queryParameters['part'] == 'first') {
+          return json({
+            ...catalogV2Of(catalog),
+            'partial': true,
+            'lang': lang,
+            'strings': catalogPackOf(catalog, lang)['strings'],
+          });
+        }
+        return json(catalogV2Of(catalog));
+      case ('GET', '/v2/customers/catalog/strings'):
+        return json(
+          catalogPackOf(catalog, request.url.queryParameters['lang'] ?? 'ar'),
+        );
       // The game knows every player but «000…», under a name for each.
       case ('POST', '/v1/customers/accounts/check'):
         await Future<void>.delayed(lookUpTakes);
@@ -1420,6 +1458,7 @@ CardsDependencies fixtureDependencies({
   RunnerAudio? runnerAudio,
   List<Map<String, dynamic>> offers = const [],
   List<Duration>? retryDelays,
+  TempMail? tempMail,
 }) {
   final sessions = MemorySessionStore(signedIn ? fixtureSession : null);
   final base = shelfRelay ?? Uri.parse('https://relay.preview');
@@ -1475,6 +1514,7 @@ CardsDependencies fixtureDependencies({
     push: push ?? FixturePush(),
     esimVault: esimVault,
     runnerAudio: runnerAudio,
+    tempMail: tempMail,
   );
 }
 

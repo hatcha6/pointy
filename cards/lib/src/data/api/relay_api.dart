@@ -47,6 +47,11 @@ class RelayApi {
   final SessionStore sessions;
   final http.Client _client;
 
+  /// The language the customer chose, sent as a bare `Accept-Language` tag
+  /// on every call so what the relay writes (order names, pushes, the sign-in
+  /// SMS) is in it. Arabic until the settings say otherwise.
+  String Function() language = () => 'ar';
+
   /// How long the relay has to start answering (its status and headers).
   final Duration timeout;
 
@@ -176,6 +181,7 @@ class RelayApi {
   }) async {
     http.Request build({required bool signed, String token = ''}) {
       final request = http.Request('GET', resolve(path, query));
+      request.headers['Accept-Language'] = language();
       if (headers != null) {
         request.headers.addAll(headers);
       }
@@ -246,7 +252,11 @@ class RelayApi {
     bool idempotent = false,
   }) async {
     final encoded = body == null ? null : jsonEncode(body);
-    final sent = <String, String>{'Accept': 'application/json', ...?headers};
+    final sent = <String, String>{
+      'Accept': 'application/json',
+      'Accept-Language': language(),
+      ...?headers,
+    };
     if (encoded != null) {
       sent['Content-Type'] = 'application/json';
     }

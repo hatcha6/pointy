@@ -7,7 +7,7 @@ import { idempotencyKey } from "../../lib/stepup";
 import { parseAmount } from "../../lib/format";
 import { cardKeys, type CardCustomer } from "../../lib/cards";
 import { Phone } from "./Phone";
-import { NotificationForm, emptyNotification, type NotificationDraft } from "./NotificationForm";
+import { NotificationForm, emptyNotification, notificationBody, notificationReady, type NotificationDraft } from "./NotificationForm";
 
 const invalidate = [cardKeys.all];
 
@@ -237,7 +237,7 @@ export function CustomerNotifyDialog({ customer, open, onClose }: { customer: Ca
 
   async function submit() {
     const result = await action.run("POST", "/v1/customers/admin/notifications", {
-      ...draft,
+      ...notificationBody(draft),
       audience: "customer",
       customer_id: customer.id,
     });
@@ -260,7 +260,7 @@ export function CustomerNotifyDialog({ customer, open, onClose }: { customer: Ca
       }
       footer={
         <>
-          <Button variant="primary" size="lg" onClick={() => void submit()} disabled={!draft.title.trim() || !draft.body.trim()} loading={action.busy}>
+          <Button variant="primary" size="lg" onClick={() => void submit()} disabled={!notificationReady(draft)} loading={action.busy}>
             إرسال
           </Button>
           <Button size="lg" onClick={onClose} disabled={action.busy}>

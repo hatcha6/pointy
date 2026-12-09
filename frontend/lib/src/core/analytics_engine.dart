@@ -797,6 +797,7 @@ class AnalyticsEngine {
           // triggered this flush has already happened, and the batch would be
           // billed to the screen the user just arrived at.
           if (screen != null && screen.isNotEmpty) 'screen': screen,
+          ..._rendererAttributes(),
         },
         metrics: {
           'frame_count': frameCount,
@@ -815,6 +816,16 @@ class AnalyticsEngine {
         },
       ),
     );
+  }
+
+  /// How this launch draws, stamped on every frame row.
+  ///
+  /// The launch event already says it, but frame rows are what get analysed,
+  /// and a slow raster reads differently on a CPU-drawn till: without the
+  /// field every frame query would have to join back to `app.started`.
+  Map<String, Object?> _rendererAttributes() {
+    final renderer = _profile.attributes['renderer'];
+    return renderer == null ? const {} : {'renderer': renderer};
   }
 
   /// Emits one roll-up per screen and starts the next period.
@@ -852,6 +863,7 @@ class AnalyticsEngine {
           attributes: {
             'sample': 'frame_summary',
             if (entry.key.isNotEmpty) 'screen': entry.key,
+            ..._rendererAttributes(),
           },
           metrics: {
             // The denominator, in both the units anyone divides by.

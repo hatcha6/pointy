@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Ban, BellRing, UserRound, ChevronLeft, CreditCard, History, LogOut, MonitorSmartphone, ReceiptText, ShieldCheck, Trash2, Wallet as WalletIcon } from "lucide-react";
+import { Activity, Ban, BellRing, UserRound, ChevronLeft, CreditCard, History, LogOut, MonitorSmartphone, ReceiptText, ShieldCheck, Trash2, Wallet as WalletIcon } from "lucide-react";
 import { Link, useRouter, useSearchParam } from "../../lib/router";
 import { cardAttributionVia, cardAudience, cardCreditKind, cardHeardFrom, cardPlatform, useCardCustomer, type CardCreditEntry, type CardDevice, type CardNotification } from "../../lib/cards";
 import { count, date } from "../../lib/format";
@@ -13,8 +13,12 @@ import { customerBadge } from "./Customers";
 import { Phone } from "../../components/cards/Phone";
 import { cardKeys } from "../../lib/cards";
 import { dayCount, segmentInfo, segmentLabel, type SegmentKey } from "../../lib/segments";
+import { counted, nouns } from "../../lib/personas";
+import { PersonaBadges } from "../../components/cards/PersonaBadges";
+import { CustomerBehavior, useBrandName } from "../../components/cards/CustomerBehavior";
+import { audienceLabel, pushClassLabel, type CustomerPush, type CustomerPushes } from "../../lib/engagement";
 
-type Tab = "orders" | "credit" | "devices" | "notifications";
+type Tab = "orders" | "behavior" | "credit" | "devices" | "notifications";
 type Open = "credit" | "block" | "delete" | "notify" | null;
 
 export function CustomerDetail({ id }: { id: string }) {
@@ -23,6 +27,7 @@ export function CustomerDetail({ id }: { id: string }) {
   const [tab, setTab] = useSearchParam("tab");
   const [open, setOpen] = useState<Open>(null);
   const current = (tab || "orders") as Tab;
+  const brandName = useBrandName();
   const signOut = useAction<{ signed_out: number }>({ invalidate: [cardKeys.all], success: "سُجِّل الخروج" });
 
   if (detail.isLoading) {
@@ -71,6 +76,9 @@ export function CustomerDetail({ id }: { id: string }) {
               )}
               {detail.data.segment && detail.data.segment.orders >= 2 && (
                 <span className="muted">يشتري كل {dayCount(detail.data.segment.cycle_days)} تقريباً</span>
+              )}
+              {(detail.data.traits?.personas.length ?? 0) > 0 && (
+                <PersonaBadges personas={detail.data.traits?.personas} brandName={brandName} />
               )}
               <span className="muted">انضم {date(customer.created_at)}</span>
               {detail.data.attribution?.campaign_code && (
@@ -139,6 +147,7 @@ export function CustomerDetail({ id }: { id: string }) {
         onChange={(next) => setTab(next === "orders" ? "" : next)}
         tabs={[
           { id: "orders", label: `الطلبات (${count(orders.length)})`, icon: <ReceiptText width={16} /> },
+          { id: "behavior", label: "السلوك", icon: <Activity width={16} /> },
           { id: "credit", label: "حركات الرصيد", icon: <CreditCard width={16} /> },
           { id: "devices", label: `الأجهزة (${count(sessions.length)})`, icon: <MonitorSmartphone width={16} /> },
           { id: "notifications", label: "الإشعارات", icon: <History width={16} /> },
@@ -150,6 +159,7 @@ export function CustomerDetail({ id }: { id: string }) {
           <CardOrdersTable orders={orders} showCustomer={false} />
         </Card>
       )}
+      {current === "behavior" && <CustomerBehavior traits={detail.data.traits} forYou={detail.data.for_you} />}
       {current === "credit" && (
         <Card tight>
           <CreditTable entries={credit.entries} />
@@ -176,9 +186,12 @@ export function CustomerDetail({ id }: { id: string }) {
         </Card>
       )}
       {current === "notifications" && (
-        <Card tight>
-          <NotificationsTable notifications={notifications} />
-        </Card>
+        <>
+          <Card tight title="ما كُتب له">
+            <NotificationsTable notifications={notifications} />
+          </Card>
+          {detail.data.pushes && <PushesCard pushes={detail.data.pushes} />}
+        </>
       )}
 
       <CustomerCreditDialog customer={customer} balance={credit.balance} open={open === "credit"} onClose={() => setOpen(null)} />
@@ -245,8 +258,8 @@ export function NotificationsTable({ notifications, showAudience }: { notificati
           cell: (n: CardNotification) =>
             n.audience === "customer" && n.customer_id ? (
               <Link to={`/cards/customers/${n.customer_id}`}>زبون</Link>
-            ) : n.audience.startsWith("segments:") ? (
-              `شرائح: ${n.audience.slice("segments:".length).split(",").map(segmentLabel).join("، ")}`
+            ) : audienceLabel(n.audience) ? (
+              audienceLabel(n.audience)
             ) : n.audience === "offer" ? (
               "من حصلوا على عرض"
             ) : (
@@ -260,8 +273,15 @@ export function NotificationsTable({ notifications, showAudience }: { notificati
       cell: (n) =>
         n.failed && !n.sent ? (
           <span title={n.error}><Badge tone="danger">لم يُرسل</Badge></span>
-        ) : n.audience === "customer" || n.audience === "offer" || n.audience.startsWith("segments:") ? (
-          <Badge tone={n.failed ? "warning" : "success"}>{`وصل ${count(n.sent)} من ${count(n.devices)}`}</Badge>
+        ) : n.audience === "customer" || n.audience === "offer" || audienceLabel(n.audience) ? (
+          <span className="row" style={{ gap: 4, flexWrap: "wrap" }}>
+            {n.scheduled && n.devices < n.scheduled ? (
+              <Badge tone="info">{`في ساعاتهم: وصل ${count(n.sent)} من ${counted(n.scheduled, nouns.customer)} حتى الآن`}</Badge>
+            ) : (
+              <Badge tone={n.failed ? "warning" : "success"}>{`وصل ${count(n.sent)} من ${count(n.devices)}`}</Badge>
+            )}
+            {!!n.capped && <Badge tone="neutral">{`${count(n.capped)} تجاوزوا حد الأسبوع`}</Badge>}
+          </span>
         ) : (
           <Badge tone="success">أُرسل</Badge>
         ),
@@ -270,4 +290,33 @@ export function NotificationsTable({ notifications, showAudience }: { notificati
     { key: "by", header: "بواسطة", wideOnly: true, cell: (n) => <span className="muted">{n.sent_by || "—"}</span> },
   ];
   return <DataTable rows={notifications} columns={columns} rowKey={(n) => n.id} empty={<Empty icon={<BellRing />} title="لم يُرسل إشعار بعد" />} />;
+}
+
+/** Every push that reached them in 30 days, whatever sent it, and the week's marketing against the cap. */
+function PushesCard({ pushes }: { pushes: CustomerPushes }) {
+  const columns: Column<CustomerPush>[] = [
+    { key: "what", header: "الإشعار", mobile: "title", cell: (p) => p.title || "—" },
+    { key: "class", header: "النوع", mobile: "subtitle", cell: (p) => <Badge tone={p.class === "marketing" ? "info" : "neutral"}>{pushClassLabel[p.class] ?? p.class}</Badge> },
+    { key: "when", header: "الوقت", mobile: "trailing", cell: (p) => <TimeAgo value={p.at} /> },
+  ];
+  const over = pushes.cap > 0 && pushes.marketing_week >= pushes.cap;
+  return (
+    <Card
+      tight
+      className="gap-top"
+      title="ما وصل هاتفه خلال 30 يوماً"
+      hint={
+        pushes.cap > 0
+          ? `إشعارات التسويق هذا الأسبوع: ${count(pushes.marketing_week)} من ${count(pushes.cap)}${over ? " — لن يصله غيرها حتى يمضي أسبوع" : ""}`
+          : `إشعارات التسويق هذا الأسبوع: ${count(pushes.marketing_week)} (بلا حد)`
+      }
+    >
+      <DataTable
+        rows={pushes.recent}
+        columns={columns}
+        rowKey={(p) => `${p.at}-${p.kind}`}
+        empty={<Empty icon={<BellRing />} title="لم يصله شيء خلال 30 يوماً" />}
+      />
+    </Card>
+  );
 }

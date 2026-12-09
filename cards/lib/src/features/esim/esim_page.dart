@@ -26,7 +26,7 @@ import 'esim_format.dart';
 import 'esim_install_panel.dart';
 import 'esim_installed_store.dart';
 import 'esim_page_mode.dart';
-import 'esim_split.dart';
+import '../../shared/split_page.dart';
 import 'esim_topups.dart';
 import 'esim_usage_card.dart';
 import '../../shared/glass_bar.dart';
@@ -556,7 +556,7 @@ class _EsimPageState extends State<EsimPage> with WidgetsBindingObserver {
                 support: support,
                 now: DateTime.now(),
               );
-        final wide = EsimSplit.of(context);
+        final wide = SplitPage.of(context);
         return SideBack(
           actions: [
             if (esim != null)
@@ -647,7 +647,7 @@ class _EsimPageState extends State<EsimPage> with WidgetsBindingObserver {
                   );
                 }
                 if (wide) {
-                  return EsimSplit(
+                  return SplitPage(
                     start: Builder(
                       builder: (context) => Column(
                         children: [
@@ -805,7 +805,7 @@ class _EsimPageState extends State<EsimPage> with WidgetsBindingObserver {
       name: name,
       country: country,
       caption: caption,
-      height: EsimSplit.of(context) ? 220 : 164,
+      height: SplitPage.of(context) ? 220 : 164,
     ),
   );
 

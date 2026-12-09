@@ -67,19 +67,28 @@ func offerNoticeDue(offer control.CustomerOffer, now time.Time) string {
 
 // offerNoticeMessage is what notice says.
 func offerNoticeMessage(offer control.CustomerOffer, notice string) fcm.Message {
+	return offerNoticeMessageIn("ar", offer, notice)
+}
+
+// offerNoticeMessageIn is offerNoticeMessage in lang: the operator's words
+// for it, or their Arabic where they wrote none.
+func offerNoticeMessageIn(lang string, offer control.CustomerOffer, notice string) fcm.Message {
 	link := offer.Notice.Link
 	if link == "" {
 		link = offerDefaultLink
 	}
+	words := offer.In(lang)
 	if notice == control.CustomerOfferReminderNotice {
 		return fcm.Message{
-			Title:    "عرضك ينتهي غداً",
-			Body:     fmt.Sprintf("«%s» ينتهي خلال يوم، ولم تستخدمه بعد.", offer.Title),
+			Title: inLanguage(lang, "عرضك ينتهي غداً", "Your offer ends tomorrow", "Votre offre se termine demain"),
+			Body: inLanguage(lang, fmt.Sprintf("«%s» ينتهي خلال يوم، ولم تستخدمه بعد.", words.Title),
+				fmt.Sprintf("“%s” ends within a day, and you have not used it yet.", words.Title),
+				fmt.Sprintf("« %s » se termine dans moins d’un jour et vous ne l’avez pas encore utilisée.", words.Title)),
 			Link:     link,
 			Campaign: "offer-reminder:" + offer.ID,
 		}
 	}
-	return fcm.Message{Title: offer.Notice.Title, Body: offer.Notice.Body, Link: link, Campaign: "offer:" + offer.ID}
+	return fcm.Message{Title: words.NoticeTitle, Body: words.NoticeBody, Link: link, Campaign: "offer:" + offer.ID}
 }
 
 // offerNoticeAudience is who notice goes to: the recipients (or, for an
@@ -153,9 +162,12 @@ func (s HTTPServer) sendOfferNotice(ctx context.Context, offer control.CustomerO
 		Audience: "offer", Title: message.Title, Body: message.Body, Link: message.Link,
 		Campaign: message.Campaign, SentBy: actor,
 	}
-	if err := s.pushToCustomers(ctx, admin, ids, message, &record); err != nil {
+	texts := func(lang string) fcm.Message { return offerNoticeMessageIn(lang, offer, notice) }
+	capped, err := s.pushToCustomers(ctx, admin, ids, texts, &record, pushOfferNotice)
+	if err != nil {
 		record.Error = err.Error()
 	}
+	record.Capped = capped
 	stored, err := admin.RecordCustomerNotification(ctx, record)
 	if err != nil {
 		return nil, err

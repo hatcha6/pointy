@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { BellRing, ChartPie, Lightbulb, TicketPercent, Users } from "lucide-react";
+import { Activity, BellRing, ChartPie, Lightbulb, TicketPercent, Users } from "lucide-react";
 import { useRouter } from "../../lib/router";
 import { count, money } from "../../lib/format";
 import { Badge, Button, Card, Empty, Money, Skeleton } from "../../components/ui";
@@ -100,6 +100,9 @@ export function Segments() {
           </Button>
           <Button icon={<TicketPercent />} onClick={() => navigate("/cards/offers")}>
             العروض ونتائجها
+          </Button>
+          <Button icon={<Activity />} onClick={() => navigate("/cards/personas")}>
+            سلوك الزبائن
           </Button>
         </div>
       </div>

@@ -115,7 +115,9 @@ class _SavedPaymentsPageState extends State<SavedPaymentsPage> {
     final payments = CardsScope.of(context).payments;
     if (await _confirm(
       l10n.removePayerTitle,
-      l10n.removePayerBody(payer.methodName),
+      l10n.removePayerBody(
+        providerName(l10n, payer.provider, payer.methodName),
+      ),
     )) {
       await payments.forget(payer.method);
     }
@@ -287,7 +289,11 @@ class _PayerTile extends StatelessWidget {
         children: [
           Flexible(
             child: Text(
-              payer.methodName,
+              providerName(
+                AppLocalizations.of(context),
+                payer.provider,
+                payer.methodName,
+              ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.titleSmall,

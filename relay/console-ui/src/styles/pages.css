@@ -863,6 +863,21 @@
   margin: 2px 0 14px;
 }
 
+.settings-back {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  margin-bottom: 6px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--primary-strong);
+  cursor: pointer;
+}
+
 .moved-note {
   display: flex;
   align-items: center;
@@ -878,6 +893,19 @@
 
   .settings-nav {
     position: static;
+  }
+
+  .settings-layout.has-section .settings-nav,
+  .settings-layout:not(.has-section) .settings-body {
+    display: none;
+  }
+
+  .settings-item {
+    min-height: 52px;
+  }
+
+  .settings-back {
+    display: inline-flex;
   }
 }
 
@@ -1010,6 +1038,12 @@
   cursor: pointer;
   list-style: none;
   background: var(--surface-2);
+}
+
+/* The name wraps; its count and badges keep to one line beside it. */
+.offer-group > summary > :not(strong) {
+  flex: none;
+  white-space: nowrap;
 }
 
 .offer-group > summary::-webkit-details-marker {
@@ -2313,4 +2347,151 @@
     flex: 0 0 auto;
     min-width: 160px;
   }
+}
+
+/* «ترجمة الكتالوج» (pages/cards/Translations.tsx): one string per row, phone first. */
+.translation-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 16px 8px;
+}
+
+.translation-progress {
+  display: grid;
+  gap: 6px;
+  padding: 0 16px 10px;
+  font-size: 12.5px;
+}
+
+/* Written by an operator, then said by the relay itself, out of the whole. */
+.translation-bar {
+  display: flex;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.translation-bar span {
+  background: var(--primary);
+}
+
+.translation-bar span.auto {
+  background: var(--primary-line);
+}
+
+.translation-orphans {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 16px 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--warning-wash);
+  color: var(--warning);
+  font-size: 12.5px;
+}
+
+.translation-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.translation-row {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.translation-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.translation-arabic {
+  font-weight: 600;
+  white-space: pre-wrap;
+}
+
+.translation-old {
+  font-size: 12.5px;
+  text-decoration: line-through;
+}
+
+.translation-row textarea.input {
+  width: 100%;
+  resize: vertical;
+  text-align: left;
+}
+
+.translation-save {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+
+/* Save stays under the thumb, above the bottom nav, as the bundle editor's does. */
+@media (max-width: 900px) {
+  .translation-save {
+    position: fixed;
+    inset-inline: 0;
+    bottom: calc(57px + env(safe-area-inset-bottom));
+    z-index: 25;
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    backdrop-filter: blur(12px);
+  }
+
+  .translation-save .btn {
+    flex: 1;
+  }
+}
+
+.translation-old-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .translation-list:has(~ .translation-save) {
+    padding-bottom: 72px;
+  }
+}
+
+/* An operator's own words for the app's other languages (OtherLanguages). */
+.language-words {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px 12px;
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.language-words > legend {
+  padding: 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.language-words-error {
+  color: var(--danger);
+  font-size: 13px;
+  margin: 0;
 }

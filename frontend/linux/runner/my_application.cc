@@ -1,5 +1,6 @@
 #include "my_application.h"
 
+#include <epoxy/gl.h>
 #include <flutter_linux/flutter_linux.h>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
@@ -19,10 +20,20 @@ struct _MyApplication {
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
+// Reads one GL string from the current context, or "" when the driver has none.
+static const gchar* gl_string(GLenum name) {
+  const GLubyte* value = glGetString(name);
+  return value != nullptr ? reinterpret_cast<const gchar*>(value) : "";
+}
+
 // Whether the GPU can run Flutter's OpenGL compositor. It blits and binds
 // vertex arrays unconditionally, which need desktop GL 3.0 or GLES 3.0; on
 // older GPUs (Intel Ironlake and earlier: GL 2.1) libepoxy aborts the process
 // before the first frame, with Impeller and Skia alike.
+//
+// What it finds is also published as POINTY_GL_* for the app's telemetry:
+// without it, a field export cannot tell a till drawing on the CPU from one
+// drawing on a weak GPU.
 static gboolean gpu_runs_opengl_compositor(GtkWindow* window) {
   gtk_widget_realize(GTK_WIDGET(window));
   g_autoptr(GError) error = nullptr;
@@ -31,10 +42,19 @@ static gboolean gpu_runs_opengl_compositor(GtkWindow* window) {
   if (context == nullptr || !gdk_gl_context_realize(context, &error)) {
     g_warning("No usable OpenGL context: %s",
               error != nullptr ? error->message : "unknown");
+    g_setenv("POINTY_GL_VERSION", "none", TRUE);
     return FALSE;
   }
   int major = 0, minor = 0;
   gdk_gl_context_get_version(context, &major, &minor);
+  g_autofree gchar* version = g_strdup_printf("%d.%d", major, minor);
+  g_setenv("POINTY_GL_VERSION", version, TRUE);
+  // glGetString exists since GL 1.0, so this is safe on the GPUs the probe
+  // turns away. The context is released again before Flutter makes its own.
+  gdk_gl_context_make_current(context);
+  g_setenv("POINTY_GL_RENDERER", gl_string(GL_RENDERER), TRUE);
+  g_setenv("POINTY_GL_VENDOR", gl_string(GL_VENDOR), TRUE);
+  gdk_gl_context_clear_current();
   return major >= 3;
 }
 
@@ -42,16 +62,28 @@ static gboolean gpu_runs_opengl_compositor(GtkWindow* window) {
 // on any GPU that can run it; on one that cannot, the CPU draws with Skia
 // (Impeller has no software path) so the till still opens instead of
 // crashing. An explicit FLUTTER_LINUX_RENDERER is respected either way.
+//
+// The outcome is published as POINTY_RENDERER (impeller | software) and
+// POINTY_RENDERER_REASON (gpu | old_gpu | env) for the app's telemetry.
 static void choose_renderer(GtkWindow* window, FlDartProject* project) {
   const gchar* renderer = g_getenv("FLUTTER_LINUX_RENDERER");
-  if (renderer == nullptr && !gpu_runs_opengl_compositor(window)) {
-    g_warning("GPU lacks OpenGL 3.0; drawing in software.");
-    g_setenv("FLUTTER_LINUX_RENDERER", "software", TRUE);
-    renderer = "software";
+  const gchar* reason = "env";
+  if (renderer == nullptr) {
+    if (gpu_runs_opengl_compositor(window)) {
+      reason = "gpu";
+    } else {
+      g_warning("GPU lacks OpenGL 3.0; drawing in software.");
+      g_setenv("FLUTTER_LINUX_RENDERER", "software", TRUE);
+      renderer = "software";
+      reason = "old_gpu";
+    }
   }
-  if (g_strcmp0(renderer, "software") == 0) {
+  const gboolean software = g_strcmp0(renderer, "software") == 0;
+  if (software) {
     fl_dart_project_set_enable_impeller(project, FALSE);
   }
+  g_setenv("POINTY_RENDERER", software ? "software" : "impeller", TRUE);
+  g_setenv("POINTY_RENDERER_REASON", reason, TRUE);
 }
 
 // Called when first Flutter frame received.

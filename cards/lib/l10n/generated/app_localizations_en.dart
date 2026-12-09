@@ -252,6 +252,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get bankCards => 'Bank cards';
 
   @override
+  String get methodSadad => 'Sadad';
+
+  @override
+  String get methodEdfali => 'Edfali';
+
+  @override
+  String get methodMobiCash => 'MobiCash';
+
+  @override
+  String get methodYussorPay => 'Yussor Pay';
+
+  @override
+  String get methodMasrafiPay => 'Masrafi Pay';
+
+  @override
+  String get methodSaharaPay => 'Sahara Pay';
+
+  @override
   String useCredit(String amount) {
     return 'Use your credit ($amount)';
   }
@@ -2548,4 +2566,211 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get errBundleChanged =>
       'This bundle changed since you opened it. Open it again to see what\'s in it now.';
+
+  @override
+  String get tempMailTitle => 'البريد المؤقت';
+
+  @override
+  String get tempMailEntryKicker => 'جديد';
+
+  @override
+  String get tempMailEntryFree => 'مجاناً';
+
+  @override
+  String get tempMailEntryTitle => 'بريد مؤقت لرموز التفعيل';
+
+  @override
+  String get tempMailEntryBody =>
+      'عنوان جاهز في ثانية، يصلك عليه الرمز هنا ويُحذف بعد ساعة.';
+
+  @override
+  String get tempMailEntryAction => 'افتح البريد';
+
+  @override
+  String get tempMailEntryLive => 'عنوانك المؤقت يعمل';
+
+  @override
+  String tempMailEntryCodeFrom(String site) {
+    return 'رمز من $site';
+  }
+
+  @override
+  String tempMailUnread(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count رسالة جديدة',
+      many: '$count رسالة جديدة',
+      few: '$count رسائل جديدة',
+      two: 'رسالتان جديدتان',
+      one: 'رسالة جديدة',
+      zero: 'لا رسائل جديدة',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get tempMailWelcomeTitle => 'بريد مؤقت في ثانية';
+
+  @override
+  String get tempMailWelcomeBody =>
+      'لموقع يطلب بريداً لا تريد أن تعطيه بريدك الحقيقي.';
+
+  @override
+  String get tempMailPerkInstantTitle => 'جاهز فوراً';
+
+  @override
+  String get tempMailPerkInstantBody => 'بلا تسجيل وبلا كلمة سر.';
+
+  @override
+  String get tempMailPerkCodeTitle => 'الرمز أمامك';
+
+  @override
+  String get tempMailPerkCodeBody =>
+      'نلتقط رمز التفعيل من الرسالة ونضع بجانبه زر نسخ.';
+
+  @override
+  String get tempMailPerkGoneTitle => 'يُحذف وحده';
+
+  @override
+  String get tempMailPerkGoneBody => 'بعد ساعة يُحذف العنوان ورسائله.';
+
+  @override
+  String get tempMailCaution =>
+      'لا تستخدمه لحساب مهمّ أو لحساب فيه مال: بعد حذفه لا يمكن استعادة كلمة السر عبره.';
+
+  @override
+  String get tempMailCreateAction => 'أنشئ عنواناً';
+
+  @override
+  String get tempMailCredit => 'الخدمة مقدّمة من';
+
+  @override
+  String get tempMailAddressLabel => 'عنوانك المؤقت';
+
+  @override
+  String get tempMailAddressHint =>
+      'انسخه والصقه في الموقع، والرسائل تظهر هنا وحدها.';
+
+  @override
+  String get tempMailCopyAddress => 'نسخ العنوان';
+
+  @override
+  String get tempMailCopied => 'تم النسخ';
+
+  @override
+  String get tempMailNewAddress => 'عنوان جديد';
+
+  @override
+  String tempMailMinutesLeft(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: 'يبقى $minutes دقيقة',
+      many: 'يبقى $minutes دقيقة',
+      few: 'يبقى $minutes دقائق',
+      two: 'يبقى دقيقتان',
+      one: 'يبقى دقيقة',
+      zero: 'ينتهي الآن',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get tempMailInboxTitle => 'الرسائل الواردة';
+
+  @override
+  String get tempMailWaitingTitle => 'بانتظار أول رسالة…';
+
+  @override
+  String get tempMailWaitingBody =>
+      'اطلب الرمز من الموقع الآن، وسيظهر هنا خلال ثوانٍ. لا حاجة لتحديث الصفحة.';
+
+  @override
+  String tempMailCodePill(String code) {
+    return 'الرمز $code';
+  }
+
+  @override
+  String get tempMailCodeLabel => 'رمز التفعيل';
+
+  @override
+  String get tempMailCopyCode => 'نسخ الرمز';
+
+  @override
+  String tempMailCodeCopied(String code) {
+    return 'نُسخ الرمز $code';
+  }
+
+  @override
+  String get tempMailDeleteAction => 'حذف العنوان';
+
+  @override
+  String get tempMailDeleteTitle => 'حذف هذا العنوان؟';
+
+  @override
+  String get tempMailDeleteBody =>
+      'تُحذف الرسائل معه ولا يمكن استرجاعها. الحسابات التي سجّلتها به لن تصلك رسائلها بعد الآن.';
+
+  @override
+  String get tempMailReplaceTitle => 'عنوان جديد بدل هذا؟';
+
+  @override
+  String get tempMailReplaceBody =>
+      'يُحذف هذا العنوان ورسائله، ولن تصلك عليه رسائل بعد الآن.';
+
+  @override
+  String get tempMailEndedTitle => 'انتهى هذا العنوان';
+
+  @override
+  String get tempMailEndedBody =>
+      'حُذف العنوان ورسائله. أنشئ عنواناً جديداً متى احتجت إلى رمز.';
+
+  @override
+  String get tempMailUnavailableTitle => 'البريد المؤقت في التطبيق';
+
+  @override
+  String get tempMailUnavailableBody =>
+      'حمّل تطبيق دفتر كروت على هاتفك لتنشئ عنواناً مؤقتاً تصلك عليه رموز التفعيل.';
+
+  @override
+  String get tempMailBusy => 'الخدمة مشغولة الآن. حاول بعد دقيقة.';
+
+  @override
+  String get tempMailFailed => 'تعذّر إنشاء العنوان. حاول مرة أخرى.';
+
+  @override
+  String get tempMailOpenAction => 'فتح رابط التفعيل';
+
+  @override
+  String get tempMailLinksTitle => 'روابط في الرسالة';
+
+  @override
+  String get tempMailMessageFoot => 'تُحذف الرسالة مع العنوان.';
+
+  @override
+  String get tempMailMessageFailed => 'تعذّر فتح الرسالة.';
+
+  @override
+  String get tempMailAttachments => 'فيها مرفقات لا تُعرض هنا.';
+
+  @override
+  String get tempMailNow => 'الآن';
+
+  @override
+  String tempMailMinutesAgo(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: 'منذ $minutes دقيقة',
+      many: 'منذ $minutes دقيقة',
+      few: 'منذ $minutes دقائق',
+      two: 'منذ دقيقتين',
+      one: 'منذ دقيقة',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get tempMailNoSubject => '(بلا عنوان)';
 }

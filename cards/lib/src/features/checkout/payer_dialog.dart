@@ -7,6 +7,7 @@ import '../../core/money.dart';
 import '../../data/models/order.dart';
 import '../../design/cards_tokens.dart';
 import '../../shared/phone_input_formatter.dart';
+import '../../shared/method_tile.dart';
 import '../../shared/money_text.dart';
 import '../../shared/motion.dart';
 import 'payment_memory.dart';
@@ -90,7 +91,7 @@ class _PayerDialogState extends State<_PayerDialog> {
             SizedBox(height: 28, width: 44, child: Image(image: mark)),
             const SizedBox(width: CardsSpace.sm),
           ],
-          Expanded(child: Text(l10n.payerTitle(method.name))),
+          Expanded(child: Text(l10n.payerTitle(methodName(context, method)))),
         ],
       ),
       content: Form(

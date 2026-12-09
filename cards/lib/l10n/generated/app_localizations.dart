@@ -508,6 +508,42 @@ abstract class AppLocalizations {
   /// **'البطاقات المصرفية'**
   String get bankCards;
 
+  /// The Sadad wallet, named in the app's language (Arabic keeps the relay's own name).
+  ///
+  /// In ar, this message translates to:
+  /// **'سداد'**
+  String get methodSadad;
+
+  /// The Edfali wallet.
+  ///
+  /// In ar, this message translates to:
+  /// **'إدفعلي'**
+  String get methodEdfali;
+
+  /// The MobiCash wallet.
+  ///
+  /// In ar, this message translates to:
+  /// **'موبي كاش'**
+  String get methodMobiCash;
+
+  /// The Yussor Pay wallet.
+  ///
+  /// In ar, this message translates to:
+  /// **'يسر باي'**
+  String get methodYussorPay;
+
+  /// The Masrafi Pay wallet.
+  ///
+  /// In ar, this message translates to:
+  /// **'مصرفي باي'**
+  String get methodMasrafiPay;
+
+  /// The Sahara Pay wallet.
+  ///
+  /// In ar, this message translates to:
+  /// **'صحارى باي'**
+  String get methodSaharaPay;
+
   /// Switch to pay from the customer's credit first.
   ///
   /// In ar, this message translates to:
@@ -4070,6 +4106,318 @@ abstract class AppLocalizations {
   /// In ar, this message translates to:
   /// **'تغيّرت هذه الباقة منذ فتحتها. افتحها من جديد لترى ما فيها الآن.'**
   String get errBundleChanged;
+
+  /// Temp mail: the page's title.
+  ///
+  /// In ar, this message translates to:
+  /// **'البريد المؤقت'**
+  String get tempMailTitle;
+
+  /// Home banner for the temp mail: the small word above its title.
+  ///
+  /// In ar, this message translates to:
+  /// **'جديد'**
+  String get tempMailEntryKicker;
+
+  /// Home banner for the temp mail: the pill saying it costs nothing.
+  ///
+  /// In ar, this message translates to:
+  /// **'مجاناً'**
+  String get tempMailEntryFree;
+
+  /// Home banner for the temp mail: its title.
+  ///
+  /// In ar, this message translates to:
+  /// **'بريد مؤقت لرموز التفعيل'**
+  String get tempMailEntryTitle;
+
+  /// Home banner for the temp mail: its line.
+  ///
+  /// In ar, this message translates to:
+  /// **'عنوان جاهز في ثانية، يصلك عليه الرمز هنا ويُحذف بعد ساعة.'**
+  String get tempMailEntryBody;
+
+  /// Home banner for the temp mail: its button.
+  ///
+  /// In ar, this message translates to:
+  /// **'افتح البريد'**
+  String get tempMailEntryAction;
+
+  /// Home banner for the temp mail when a box is open: the small word above the address.
+  ///
+  /// In ar, this message translates to:
+  /// **'عنوانك المؤقت يعمل'**
+  String get tempMailEntryLive;
+
+  /// Home banner for the temp mail when a code came: the small line above the code, naming the site that sent it.
+  ///
+  /// In ar, this message translates to:
+  /// **'رمز من {site}'**
+  String tempMailEntryCodeFrom(String site);
+
+  /// Temp mail: how many mails are unread.
+  ///
+  /// In ar, this message translates to:
+  /// **'{count, plural, =0{لا رسائل جديدة} =1{رسالة جديدة} =2{رسالتان جديدتان} few{{count} رسائل جديدة} many{{count} رسالة جديدة} other{{count} رسالة جديدة}}'**
+  String tempMailUnread(int count);
+
+  /// Temp mail welcome: title.
+  ///
+  /// In ar, this message translates to:
+  /// **'بريد مؤقت في ثانية'**
+  String get tempMailWelcomeTitle;
+
+  /// Temp mail welcome: what it is for.
+  ///
+  /// In ar, this message translates to:
+  /// **'لموقع يطلب بريداً لا تريد أن تعطيه بريدك الحقيقي.'**
+  String get tempMailWelcomeBody;
+
+  /// Temp mail welcome: first perk, title.
+  ///
+  /// In ar, this message translates to:
+  /// **'جاهز فوراً'**
+  String get tempMailPerkInstantTitle;
+
+  /// Temp mail welcome: first perk, line.
+  ///
+  /// In ar, this message translates to:
+  /// **'بلا تسجيل وبلا كلمة سر.'**
+  String get tempMailPerkInstantBody;
+
+  /// Temp mail welcome: second perk, title.
+  ///
+  /// In ar, this message translates to:
+  /// **'الرمز أمامك'**
+  String get tempMailPerkCodeTitle;
+
+  /// Temp mail welcome: second perk, line.
+  ///
+  /// In ar, this message translates to:
+  /// **'نلتقط رمز التفعيل من الرسالة ونضع بجانبه زر نسخ.'**
+  String get tempMailPerkCodeBody;
+
+  /// Temp mail welcome: third perk, title.
+  ///
+  /// In ar, this message translates to:
+  /// **'يُحذف وحده'**
+  String get tempMailPerkGoneTitle;
+
+  /// Temp mail welcome: third perk, line.
+  ///
+  /// In ar, this message translates to:
+  /// **'بعد ساعة يُحذف العنوان ورسائله.'**
+  String get tempMailPerkGoneBody;
+
+  /// Temp mail welcome: the warning.
+  ///
+  /// In ar, this message translates to:
+  /// **'لا تستخدمه لحساب مهمّ أو لحساب فيه مال: بعد حذفه لا يمكن استعادة كلمة السر عبره.'**
+  String get tempMailCaution;
+
+  /// Temp mail: the button that makes an address.
+  ///
+  /// In ar, this message translates to:
+  /// **'أنشئ عنواناً'**
+  String get tempMailCreateAction;
+
+  /// Temp mail: the credit line before the mail.tm link (mail.tm's terms ask for a visible link back).
+  ///
+  /// In ar, this message translates to:
+  /// **'الخدمة مقدّمة من'**
+  String get tempMailCredit;
+
+  /// Temp mail: the label over the address.
+  ///
+  /// In ar, this message translates to:
+  /// **'عنوانك المؤقت'**
+  String get tempMailAddressLabel;
+
+  /// Temp mail: the line under the address.
+  ///
+  /// In ar, this message translates to:
+  /// **'انسخه والصقه في الموقع، والرسائل تظهر هنا وحدها.'**
+  String get tempMailAddressHint;
+
+  /// Temp mail: button copying the address.
+  ///
+  /// In ar, this message translates to:
+  /// **'نسخ العنوان'**
+  String get tempMailCopyAddress;
+
+  /// A copy button just after copying.
+  ///
+  /// In ar, this message translates to:
+  /// **'تم النسخ'**
+  String get tempMailCopied;
+
+  /// Temp mail: button making a new address in place of this one.
+  ///
+  /// In ar, this message translates to:
+  /// **'عنوان جديد'**
+  String get tempMailNewAddress;
+
+  /// Temp mail: the minutes the address has left.
+  ///
+  /// In ar, this message translates to:
+  /// **'{minutes, plural, =0{ينتهي الآن} =1{يبقى دقيقة} =2{يبقى دقيقتان} few{يبقى {minutes} دقائق} many{يبقى {minutes} دقيقة} other{يبقى {minutes} دقيقة}}'**
+  String tempMailMinutesLeft(int minutes);
+
+  /// Temp mail: the inbox's heading.
+  ///
+  /// In ar, this message translates to:
+  /// **'الرسائل الواردة'**
+  String get tempMailInboxTitle;
+
+  /// Temp mail: the empty inbox, listening.
+  ///
+  /// In ar, this message translates to:
+  /// **'بانتظار أول رسالة…'**
+  String get tempMailWaitingTitle;
+
+  /// Temp mail: the empty inbox's line.
+  ///
+  /// In ar, this message translates to:
+  /// **'اطلب الرمز من الموقع الآن، وسيظهر هنا خلال ثوانٍ. لا حاجة لتحديث الصفحة.'**
+  String get tempMailWaitingBody;
+
+  /// Temp mail: the code on an inbox row, tap to copy.
+  ///
+  /// In ar, this message translates to:
+  /// **'الرمز {code}'**
+  String tempMailCodePill(String code);
+
+  /// Temp mail message: the label over the big code.
+  ///
+  /// In ar, this message translates to:
+  /// **'رمز التفعيل'**
+  String get tempMailCodeLabel;
+
+  /// Temp mail: button copying a code.
+  ///
+  /// In ar, this message translates to:
+  /// **'نسخ الرمز'**
+  String get tempMailCopyCode;
+
+  /// Temp mail: the note after a code was copied from the inbox or a banner.
+  ///
+  /// In ar, this message translates to:
+  /// **'نُسخ الرمز {code}'**
+  String tempMailCodeCopied(String code);
+
+  /// Temp mail: the delete button's tooltip.
+  ///
+  /// In ar, this message translates to:
+  /// **'حذف العنوان'**
+  String get tempMailDeleteAction;
+
+  /// Temp mail: delete confirmation title.
+  ///
+  /// In ar, this message translates to:
+  /// **'حذف هذا العنوان؟'**
+  String get tempMailDeleteTitle;
+
+  /// Temp mail: delete confirmation body.
+  ///
+  /// In ar, this message translates to:
+  /// **'تُحذف الرسائل معه ولا يمكن استرجاعها. الحسابات التي سجّلتها به لن تصلك رسائلها بعد الآن.'**
+  String get tempMailDeleteBody;
+
+  /// Temp mail: confirmation before replacing an address that has mail.
+  ///
+  /// In ar, this message translates to:
+  /// **'عنوان جديد بدل هذا؟'**
+  String get tempMailReplaceTitle;
+
+  /// Temp mail: replace confirmation body.
+  ///
+  /// In ar, this message translates to:
+  /// **'يُحذف هذا العنوان ورسائله، ولن تصلك عليه رسائل بعد الآن.'**
+  String get tempMailReplaceBody;
+
+  /// Temp mail: the address was deleted or its hour ran out.
+  ///
+  /// In ar, this message translates to:
+  /// **'انتهى هذا العنوان'**
+  String get tempMailEndedTitle;
+
+  /// Temp mail: ended state body.
+  ///
+  /// In ar, this message translates to:
+  /// **'حُذف العنوان ورسائله. أنشئ عنواناً جديداً متى احتجت إلى رمز.'**
+  String get tempMailEndedBody;
+
+  /// Temp mail on the web build, which cannot offer it.
+  ///
+  /// In ar, this message translates to:
+  /// **'البريد المؤقت في التطبيق'**
+  String get tempMailUnavailableTitle;
+
+  /// Temp mail on the web build: body.
+  ///
+  /// In ar, this message translates to:
+  /// **'حمّل تطبيق دفتر كروت على هاتفك لتنشئ عنواناً مؤقتاً تصلك عليه رموز التفعيل.'**
+  String get tempMailUnavailableBody;
+
+  /// Temp mail: mail.tm's limit was reached.
+  ///
+  /// In ar, this message translates to:
+  /// **'الخدمة مشغولة الآن. حاول بعد دقيقة.'**
+  String get tempMailBusy;
+
+  /// Temp mail: the address could not be made.
+  ///
+  /// In ar, this message translates to:
+  /// **'تعذّر إنشاء العنوان. حاول مرة أخرى.'**
+  String get tempMailFailed;
+
+  /// Temp mail message: the button opening the confirmation link.
+  ///
+  /// In ar, this message translates to:
+  /// **'فتح رابط التفعيل'**
+  String get tempMailOpenAction;
+
+  /// Temp mail message: heading over the mail's links.
+  ///
+  /// In ar, this message translates to:
+  /// **'روابط في الرسالة'**
+  String get tempMailLinksTitle;
+
+  /// Temp mail message: the line at the foot.
+  ///
+  /// In ar, this message translates to:
+  /// **'تُحذف الرسالة مع العنوان.'**
+  String get tempMailMessageFoot;
+
+  /// Temp mail message: it could not be read.
+  ///
+  /// In ar, this message translates to:
+  /// **'تعذّر فتح الرسالة.'**
+  String get tempMailMessageFailed;
+
+  /// Temp mail message: it has attachments the app does not show.
+  ///
+  /// In ar, this message translates to:
+  /// **'فيها مرفقات لا تُعرض هنا.'**
+  String get tempMailAttachments;
+
+  /// Temp mail: a mail that just arrived.
+  ///
+  /// In ar, this message translates to:
+  /// **'الآن'**
+  String get tempMailNow;
+
+  /// Temp mail: how long ago a mail arrived.
+  ///
+  /// In ar, this message translates to:
+  /// **'{minutes, plural, =1{منذ دقيقة} =2{منذ دقيقتين} few{منذ {minutes} دقائق} many{منذ {minutes} دقيقة} other{منذ {minutes} دقيقة}}'**
+  String tempMailMinutesAgo(int minutes);
+
+  /// Temp mail: a mail with no subject.
+  ///
+  /// In ar, this message translates to:
+  /// **'(بلا عنوان)'**
+  String get tempMailNoSubject;
 }
 
 class _AppLocalizationsDelegate

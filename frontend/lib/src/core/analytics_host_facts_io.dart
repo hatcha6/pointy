@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart';
 
 /// What the machine underneath is: two maps, ready to be merged into an event.
 typedef AnalyticsHostFacts = ({
@@ -54,6 +55,9 @@ Future<AnalyticsHostFacts> readHostFacts() async {
   } else if (Platform.isLinux || Platform.isAndroid) {
     await _guardAsync(() => _readProcMemory(metrics));
     await _guardAsync(() => _readProcCpu(attributes));
+  }
+  if (Platform.isLinux) {
+    _guard(() => attributes.addAll(linuxRendererFacts(Platform.environment)));
   }
 
   return (attributes: attributes, metrics: metrics);
@@ -171,6 +175,31 @@ Future<void> _readProcCpu(Map<String, Object?> attributes) async {
       return;
     }
   }
+}
+
+/// How the Linux runner chose to draw, as it published it at launch.
+///
+/// The runner probes the GPU before Flutter starts and falls back to drawing
+/// on the CPU when it lacks OpenGL 3.0 (see `choose_renderer` in
+/// `linux/runner/my_application.cc`). A shop on that path sees slow, glitchy
+/// frames, and before this the export could not tell that from a weak GPU:
+/// frame timings said "raster is slow" and nothing said why. A runner that
+/// predates the probe publishes nothing, and nothing is recorded.
+@visibleForTesting
+Map<String, Object?> linuxRendererFacts(Map<String, String> environment) {
+  const keys = {
+    'POINTY_RENDERER': 'renderer',
+    'POINTY_RENDERER_REASON': 'renderer_reason',
+    'POINTY_GL_VERSION': 'gl_version',
+    'POINTY_GL_RENDERER': 'gl_renderer',
+    'POINTY_GL_VENDOR': 'gl_vendor',
+  };
+  return {
+    for (final entry in keys.entries)
+      if (environment[entry.key]?.trim() case final value?
+          when value.isNotEmpty)
+        entry.value: _truncate(value, 120),
+  };
 }
 
 // -- helpers ----------------------------------------------------------------

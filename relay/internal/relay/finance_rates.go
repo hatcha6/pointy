@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"context"
 	"math/big"
 	"net/http"
 	"sort"
@@ -61,12 +62,17 @@ func (f *financeRates) usdAt(hour time.Time) *big.Rat {
 // financeRatesFor reads the dollar rates a report over costs spent since
 // since needs, and what to say of them.
 func (s HTTPServer) financeRatesFor(r *http.Request, since time.Time) (*financeRates, map[string]string) {
+	return s.financeRatesAt(r.Context(), since)
+}
+
+// financeRatesAt is [HTTPServer.financeRatesFor] outside a request.
+func (s HTTPServer) financeRatesAt(ctx context.Context, since time.Time) (*financeRates, map[string]string) {
 	rateInfo := map[string]string{}
 	voucherStore, ok := s.Store.(control.VoucherStore)
 	if !ok {
 		return nil, rateInfo
 	}
-	settings, _, err := s.currentVoucherSettings(r.Context(), voucherStore)
+	settings, _, err := s.currentVoucherSettings(ctx, voucherStore)
 	if err != nil {
 		return nil, rateInfo
 	}
@@ -82,7 +88,7 @@ func (s HTTPServer) financeRatesFor(r *http.Request, since time.Time) (*financeR
 	if store, ok := s.Store.(control.ExchangeRateStore); ok && settings.UsesLiveRate() {
 		// From a while before, for the rate already in force when the
 		// period began.
-		history, err := store.ListExchangeRates(r.Context(), since.Add(-liveRateWindow), financeRateHistoryLimit)
+		history, err := store.ListExchangeRates(ctx, since.Add(-liveRateWindow), financeRateHistoryLimit)
 		if err != nil {
 			s.logger().Warn("the dollar rate history could not be read; costs are at today's rate", "error", err)
 		}

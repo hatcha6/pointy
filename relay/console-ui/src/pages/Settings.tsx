@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Bell, ChevronLeft, CreditCard, ExternalLink, Landmark, MessageSquare, PercentCircle, Plug, Truck, Users } from "lucide-react";
+import { Bell, ChevronLeft, ChevronRight, CreditCard, ExternalLink, Landmark, MessageSquare, PercentCircle, Plug, Truck, Users } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useRouter, useSearchParam } from "../lib/router";
 import { PageHeader } from "../components/PageHeader";
@@ -35,13 +35,16 @@ const sections: Section[] = [
 
 export function Settings() {
   const { navigate } = useRouter();
-  const [param, setParam] = useSearchParam("section");
-  const current = sections.find((s) => s.id === param && s.render) ?? sections[0];
+  const [param] = useSearchParam("section");
+  const chosen = sections.find((s) => s.id === param && s.render);
+  const current = chosen ?? sections[0];
   let lastGroup = "";
   return (
     <>
       <PageHeader title="الإعدادات" description="كل ما يُضبط مرة ويبقى: أين تصل أموال المتاجر، ومن يُنبَّه، وما يعمل في كل المتاجر." />
-      <div className="settings-layout">
+      {/* On a phone the menu and the open section take turns: a section
+          opened from the menu replaces it, and Back returns to it. */}
+      <div className={`settings-layout ${chosen ? "has-section" : ""}`}>
         <nav className="settings-nav" aria-label="أقسام الإعدادات">
           {sections.map((s) => {
             const header = s.group !== lastGroup ? <div className="settings-group">{s.group}</div> : null;
@@ -55,7 +58,7 @@ export function Settings() {
                   type="button"
                   className={`settings-item ${on ? "on" : ""}`}
                   aria-current={on ? "page" : undefined}
-                  onClick={() => (s.link ? navigate(s.link) : setParam(s.id === "bank" ? "" : s.id))}
+                  onClick={() => navigate(s.link ?? `/settings?section=${s.id}`)}
                 >
                   <Icon />
                   <span className="settings-text">
@@ -69,6 +72,10 @@ export function Settings() {
           })}
         </nav>
         <section className="settings-body" aria-label={current.label}>
+          <button type="button" className="settings-back" onClick={() => navigate("/settings")}>
+            <ChevronRight width={16} />
+            كل الإعدادات
+          </button>
           <h2 className="settings-title">{current.label}</h2>
           <p className="muted settings-hint">{current.hint}</p>
           <div className="stack">{current.render?.()}</div>

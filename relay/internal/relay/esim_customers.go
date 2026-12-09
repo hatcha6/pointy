@@ -105,10 +105,16 @@ func (s HTTPServer) ownCustomerESIM(w http.ResponseWriter, r *http.Request, stor
 }
 
 func customerESIMPayload(esim control.CustomerESIM) map[string]any {
+	return customerESIMPayloadIn("ar", esim, nil)
+}
+
+// customerESIMPayloadIn is customerESIMPayload with where it works named in
+// lang (catalog, which may be nil, names a region).
+func customerESIMPayloadIn(lang string, esim control.CustomerESIM, catalog *esimCatalog) map[string]any {
 	return map[string]any{
 		"iccid": esim.ICCID, "order_id": esim.OrderID, "package_id": esim.PackageID,
 		"title": esim.Title, "data": esim.Data, "days": esim.Days, "operator": esim.Operator,
-		"destination": esim.Destination, "destination_name": esim.DestinationName, "country": esim.Country, "image": esim.Image,
+		"destination": esim.Destination, "destination_name": esimCustomerDestinationName(lang, esim, catalog), "country": esim.Country, "image": esim.Image,
 		"unlimited": esim.Unlimited, "rechargeable": esim.Rechargeable,
 		"label": esim.Label, "gift": esim.Gift, "test_mode": esim.TestMode && !esim.Simulated,
 		"usage": map[string]any{
@@ -228,8 +234,10 @@ func (s HTTPServer) handleCustomerESIMList(w http.ResponseWriter, r *http.Reques
 	}
 	wait.Wait()
 	payloads := make([]map[string]any, 0, len(list))
+	lang := customerLanguage(r)
+	catalog := s.esimCatalogNow(r.Context())
 	for _, esim := range list {
-		payloads = append(payloads, customerESIMPayload(esim))
+		payloads = append(payloads, customerESIMPayloadIn(lang, esim, catalog))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"esims": payloads})
 }
@@ -246,7 +254,7 @@ func (s HTTPServer) handleCustomerESIMRead(w http.ResponseWriter, r *http.Reques
 	}
 	ctx := context.WithoutCancel(r.Context())
 	esim = s.refreshESIMUsage(ctx, store, esim)
-	body := customerESIMPayload(esim)
+	body := customerESIMPayloadIn(customerLanguage(r), esim, s.esimCatalogNow(ctx))
 	install, err := s.esimInstall(ctx, esim)
 	if err != nil {
 		// The eSIM is still theirs: the page shows the usage, and asks again.
@@ -322,7 +330,7 @@ func (s HTTPServer) handleCustomerESIMRename(w http.ResponseWriter, r *http.Requ
 		s.customerInternalError(w, "customer eSIM rename failed", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"esim": customerESIMPayload(esim)})
+	writeJSON(w, http.StatusOK, map[string]any{"esim": customerESIMPayloadIn(customerLanguage(r), esim, s.esimCatalogNow(r.Context()))})
 }
 
 // handleCustomerESIMTopUps serves what an eSIM can be topped up with, priced.
@@ -467,7 +475,6 @@ func (s HTTPServer) tellESIMLevel(ctx context.Context, store control.CustomerESI
 	if err != nil || !first {
 		return false, err
 	}
-	message, _ := esimLowDataMessage(esim, level)
 	admin, ok := s.Store.(customerAdminStore)
 	if s.CustomerPush == nil || !ok {
 		return true, nil
@@ -479,7 +486,12 @@ func (s HTTPServer) tellESIMLevel(ctx context.Context, store control.CustomerESI
 		return true, err
 	}
 	var record control.CustomerNotification
-	s.pushToDevices(pushCtx, admin, sessions, message, &record)
+	catalog := s.esimCatalogNow(pushCtx)
+	texts := func(lang string) fcm.Message {
+		message, _ := esimLowDataMessageIn(lang, esim, esimAlertWhoseIn(lang, esim, catalog), level)
+		return message
+	}
+	s.pushToDevices(pushCtx, admin, sessions, texts, &record, pushESIMLevel)
 	s.logger().Info("told a customer about their eSIM", "iccid_tail", iccidTail(esim.ICCID), "level", level,
 		"devices", record.Devices, "sent", record.Sent, "failed", record.Failed)
 	return true, nil
@@ -488,28 +500,36 @@ func (s HTTPServer) tellESIMLevel(ctx context.Context, store control.CustomerESI
 // esimLowDataMessage is what the phone says at each level, and it always ends on
 // what to do next. A plan that takes no top-ups asks for a new eSIM instead.
 func esimLowDataMessage(esim control.CustomerESIM, level string) (fcm.Message, bool) {
-	whose := esimAlertWhose(esim)
-	action := "اشحنها الآن لتبقى متصلاً."
+	return esimLowDataMessageIn("ar", esim, esimAlertWhose(esim), level)
+}
+
+// esimLowDataMessageIn is esimLowDataMessage in lang, the eSIM called whose.
+func esimLowDataMessageIn(lang string, esim control.CustomerESIM, whose, level string) (fcm.Message, bool) {
+	action := inLanguage(lang, "اشحنها الآن لتبقى متصلاً.", "Top it up now to stay connected.",
+		"Rechargez-la maintenant pour rester connecté.")
 	if !esim.Rechargeable {
-		action = "اشترِ شريحة جديدة لتبقى متصلاً."
+		action = inLanguage(lang, "اشترِ شريحة جديدة لتبقى متصلاً.", "Buy a new eSIM to stay connected.",
+			"Achetez une nouvelle eSIM pour rester connecté.")
 	}
+	sep := inLanguage(lang, ": ", ": ", " : ")
 	var title, body, tag string
 	switch level {
 	case airalo.Level75:
-		title, tag = "استهلكت 75% من باقتك", "75"
-		body = whose + ": بقي ربع الباقة تقريباً. " + action
+		title, tag = inLanguage(lang, "استهلكت 75% من باقتك", "You have used 75% of your plan", "Vous avez utilisé 75 % de votre forfait"), "75"
+		body = whose + sep + inLanguage(lang, "بقي ربع الباقة تقريباً. ", "About a quarter of the plan is left. ",
+			"Il reste environ un quart du forfait. ") + action
 	case airalo.Level90:
-		title, tag = "باقتك على وشك النفاد", "90"
-		body = whose + ": بقي 10% فقط. " + action
+		title, tag = inLanguage(lang, "باقتك على وشك النفاد", "Your plan is almost used up", "Votre forfait est presque épuisé"), "90"
+		body = whose + sep + inLanguage(lang, "بقي 10% فقط. ", "Only 10% is left. ", "Il ne reste que 10 %. ") + action
 	case airalo.Level3Days:
-		title, tag = "تنتهي باقتك بعد 3 أيام", "3days"
-		body = whose + ": " + action
+		title, tag = inLanguage(lang, "تنتهي باقتك بعد 3 أيام", "Your plan ends in 3 days", "Votre forfait se termine dans 3 jours"), "3days"
+		body = whose + sep + action
 	case airalo.Level1Day:
-		title, tag = "تنتهي باقتك غداً", "1day"
-		body = whose + ": " + action
+		title, tag = inLanguage(lang, "تنتهي باقتك غداً", "Your plan ends tomorrow", "Votre forfait se termine demain"), "1day"
+		body = whose + sep + action
 	case esimLevelUsedUp:
-		title, tag = "انتهت بيانات باقتك", "used_up"
-		body = whose + ": " + action
+		title, tag = inLanguage(lang, "انتهت بيانات باقتك", "Your plan’s data is used up", "Les données de votre forfait sont épuisées"), "used_up"
+		body = whose + sep + action
 	default:
 		return fcm.Message{}, false
 	}

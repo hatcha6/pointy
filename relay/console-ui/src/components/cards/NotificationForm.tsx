@@ -3,10 +3,27 @@ import { BellRing } from "lucide-react";
 import { Field } from "../ui";
 import { Combobox } from "../Combobox";
 import { useCatalogItems } from "../../lib/picker";
+import { OtherLanguages, halfWritten, writtenTexts, type LanguageField, type OtherLanguageTexts } from "./OtherLanguages";
 
-export type NotificationDraft = { title: string; body: string; link: string; campaign: string };
+export type NotificationDraft = { title: string; body: string; link: string; campaign: string; texts?: OtherLanguageTexts };
 
 export const emptyNotification: NotificationDraft = { title: "", body: "", link: "", campaign: "" };
+
+/** The words for the other languages, as the relay takes them. */
+export const notificationFields: LanguageField[] = [
+  { key: "title", label: "العنوان", max: 120, required: true },
+  { key: "body", label: "النص", long: true, max: 500, required: true },
+];
+
+/** The draft as the relay takes it: only the languages written. */
+export function notificationBody(draft: NotificationDraft) {
+  return { ...draft, texts: writtenTexts(draft.texts) };
+}
+
+/** Whether the draft can go: Arabic written, and each other language whole or blank. */
+export function notificationReady(draft: NotificationDraft) {
+  return !!draft.title.trim() && !!draft.body.trim() && !halfWritten(draft.texts, notificationFields);
+}
 
 const ORIGIN = "https://cards.dftr.ly";
 
@@ -60,6 +77,12 @@ export function NotificationForm({ draft, onChange }: { draft: NotificationDraft
             placeholder="اشحن رصيدك الآن واحصل على كرتك فوراً."
           />
         </Field>
+        <OtherLanguages
+          texts={draft.texts}
+          onChange={(texts) => set({ texts })}
+          fields={notificationFields}
+          hint="لمن اختار لغة التطبيق الإنجليزية أو الفرنسية. ما تتركه فارغاً يصلهم بالعربية (الفرنسية تأخذ الإنجليزية إن كُتبت). النسخ القديمة من التطبيق تستلم العربية دائماً."
+        />
         <Field label="عند الضغط" help={brandKey ? <bdi dir="ltr">{draft.link}</bdi> : undefined}>
           <Combobox
             value={draft.link}

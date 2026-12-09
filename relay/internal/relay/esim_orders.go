@@ -499,14 +499,7 @@ func simulatedICCID(orderID string) string {
 // esimOrderName is a plan as the order, the books and a push name it: the amount
 // isolated, so "3 GB" keeps its direction in Arabic text.
 func esimOrderName(destination string, plan esimPlan) string {
-	amount := "غير محدودة"
-	if !plan.Unlimited && plan.Data != "" {
-		amount = "\u2066" + plan.Data + "\u2069"
-	}
-	if plan.Days <= 0 {
-		return destination + " · " + amount
-	}
-	return destination + " · " + amount + " · " + arabicDays(plan.Days)
+	return esimOrderNameIn("ar", destination, plan)
 }
 
 // arabicDays counts days the way Arabic does.
@@ -525,7 +518,13 @@ func arabicDays(days int) string {
 // esimAlertWhose names an eSIM in an alert to its buyer, who may have bought it
 // for someone else.
 func esimAlertWhose(esim control.CustomerESIM) string {
-	name := esim.DestinationName
+	return esimAlertWhoseIn("ar", esim, nil)
+}
+
+// esimAlertWhoseIn is esimAlertWhose in lang; catalog (may be nil) names a
+// region in it.
+func esimAlertWhoseIn(lang string, esim control.CustomerESIM, catalog *esimCatalog) string {
+	name := esimCustomerDestinationName(lang, esim, catalog)
 	if esim.Label != "" {
 		name = esim.Label + " · " + name
 	}

@@ -66,7 +66,7 @@ func (s HTTPServer) handleCustomerOrderCard(w http.ResponseWriter, r *http.Reque
 		s.logger().Warn("customer card order closed before its card form: the card cannot be bought now",
 			"order_id", order.ID, "item", order.ItemKey, "reason", reason)
 		writeCustomerError(w, http.StatusConflict, "item_unavailable", "this card cannot be bought right now",
-			map[string]any{"order": customerOrderPayload(closed, nil, false)})
+			map[string]any{"order": s.orderPayload(r, closed, nil, false)})
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), s.Wallet.requestTimeout())
@@ -93,7 +93,7 @@ func (s HTTPServer) handleCustomerOrderCard(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"order": customerOrderPayload(order, nil, false),
+		"order": s.orderPayload(r, order, nil, false),
 		"card_session": map[string]any{
 			"mid":                session.MID,
 			"tid":                session.TID,

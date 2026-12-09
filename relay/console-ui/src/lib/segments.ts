@@ -103,6 +103,9 @@ export type CustomerOffer = {
   badge?: string;
   audience: "segments" | "everyone";
   segments: SegmentKey[];
+  personas?: string[];
+  spare?: string[];
+  spared?: number;
   recipients: number;
   holdout_percent: number;
   holdouts: number;
@@ -112,6 +115,8 @@ export type CustomerOffer = {
   budget?: string;
   /** Its notification at the start (sent_at once sent) and the reminder before its end. */
   notice?: { title?: string; body?: string; link?: string; sent_at?: string; remind?: boolean; reminded_at?: string };
+  /** Its words in the app's other languages: title, description, badge, notice_title, notice_body. */
+  texts?: Partial<Record<"en" | "fr", Record<string, string>>>;
   starts_at: string;
   ends_at?: string;
   active: boolean;
@@ -375,6 +380,9 @@ export type OfferDraft = {
   items: string[];
   audience: "segments" | "everyone";
   segments: SegmentKey[];
+  /** Behavioral personas that narrow the segments (or stand alone), and those spared it. */
+  personas: string[];
+  spare: string[];
   holdout: string;
   days: string;
   usesPerCustomer: string;
@@ -382,6 +390,8 @@ export type OfferDraft = {
   badge: string;
   notifyTitle: string;
   notifyBody: string;
+  /** Its words for the app's other languages, written by the operator. */
+  texts?: Partial<Record<"en" | "fr", Record<string, string>>>;
   /** Remind, the day before it ends, those who have not used it. */
   remind: boolean;
   /** Caps the discounts it gives in all, in dinars; empty: no cap. */
@@ -412,6 +422,8 @@ export const emptyOffer: OfferDraft = {
   items: [],
   audience: "segments",
   segments: [],
+  personas: [],
+  spare: ["routine", "brand_loyal"],
   holdout: "10",
   days: "7",
   usesPerCustomer: "1",

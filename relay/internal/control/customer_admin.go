@@ -90,6 +90,11 @@ type CustomerNotification struct {
 	Failed    int       `json:"failed"`
 	Error     string    `json:"error,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+	// Scheduled is how many customers it waits for, each at their own hour
+	// (their answers are added to Devices, Sent and Failed as they go);
+	// Capped how many were left out for the weekly cap on marketing pushes.
+	Scheduled int `json:"scheduled,omitempty"`
+	Capped    int `json:"capped,omitempty"`
 }
 
 // CustomerNotificationFilter narrows the notification log.

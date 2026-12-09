@@ -52,6 +52,9 @@ type CustomerInsightStore interface {
 	CustomerOrderFacts(ctx context.Context) ([]CustomerOrderFact, error)
 	// CustomerPushTokens is each listed customer's live push tokens.
 	CustomerPushTokens(ctx context.Context, customerIDs []string) (map[string][]string, error)
+	// CustomerPushDevices is each listed customer's live devices that take
+	// pushes: CustomerID, PushToken and the device's Language only.
+	CustomerPushDevices(ctx context.Context, customerIDs []string) (map[string][]CustomerSession, error)
 }
 
 var (
@@ -125,12 +128,28 @@ func (s *FileStore) CustomerOrderFacts(_ context.Context) ([]CustomerOrderFact, 
 	return facts, nil
 }
 
-func (s *FileStore) CustomerPushTokens(_ context.Context, customerIDs []string) (map[string][]string, error) {
+func (s *FileStore) CustomerPushTokens(ctx context.Context, customerIDs []string) (map[string][]string, error) {
+	devices, err := s.CustomerPushDevices(ctx, customerIDs)
+	return pushTokensOf(devices), err
+}
+
+// pushTokensOf keeps only the tokens of devices.
+func pushTokensOf(devices map[string][]CustomerSession) map[string][]string {
+	tokens := make(map[string][]string, len(devices))
+	for id, list := range devices {
+		for _, device := range list {
+			tokens[id] = append(tokens[id], device.PushToken)
+		}
+	}
+	return tokens
+}
+
+func (s *FileStore) CustomerPushDevices(_ context.Context, customerIDs []string) (map[string][]CustomerSession, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	tokens := map[string][]string{}
+	devices := map[string][]CustomerSession{}
 	if s.data.Customers == nil {
-		return tokens, nil
+		return devices, nil
 	}
 	wanted := make(map[string]bool, len(customerIDs))
 	for _, id := range customerIDs {
@@ -139,13 +158,16 @@ func (s *FileStore) CustomerPushTokens(_ context.Context, customerIDs []string) 
 	now := s.clock.Now().UTC()
 	for _, session := range s.data.Customers.Sessions {
 		if wanted[session.CustomerID] && session.PushToken != "" && now.Before(session.ExpiresAt) {
-			tokens[session.CustomerID] = append(tokens[session.CustomerID], session.PushToken)
+			devices[session.CustomerID] = append(devices[session.CustomerID], CustomerSession{
+				CustomerID: session.CustomerID, PushToken: session.PushToken, Language: session.Language,
+			})
 		}
 	}
-	for id := range tokens {
-		sort.Strings(tokens[id])
+	for id := range devices {
+		list := devices[id]
+		sort.Slice(list, func(i, j int) bool { return list[i].PushToken < list[j].PushToken })
 	}
-	return tokens, nil
+	return devices, nil
 }
 
 func orDefault(value, fallback string) string {
@@ -187,4 +209,12 @@ func (s *CachedInstallationStore) CustomerPushTokens(ctx context.Context, custom
 		return nil, err
 	}
 	return store.CustomerPushTokens(ctx, customerIDs)
+}
+
+func (s *CachedInstallationStore) CustomerPushDevices(ctx context.Context, customerIDs []string) (map[string][]CustomerSession, error) {
+	store, err := s.customerInsightStore()
+	if err != nil {
+		return nil, err
+	}
+	return store.CustomerPushDevices(ctx, customerIDs)
 }

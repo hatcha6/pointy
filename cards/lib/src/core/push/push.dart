@@ -90,6 +90,10 @@ class Push extends ChangeNotifier {
 
   /// A new token, when Firebase replaces this device's.
   Stream<String> get tokenChanges => const Stream.empty();
+
+  /// The app's language: the company's messages come in it. An Arabic phone
+  /// joins no language topic, as every build before this one.
+  Future<void> useLanguage(String language) async {}
 }
 
 /// A message to show inside the app.
@@ -99,10 +103,17 @@ class PushNotice {
     required this.body,
     this.order = '',
     this.onOpen,
+    this.actionLabel = '',
+    this.onAction,
   });
 
   final String title;
   final String body;
+
+  /// A button of its own beside the message («نسخ» on a mail's code),
+  /// shown when [onAction] is set; the banner leaves once it is pressed.
+  final String actionLabel;
+  final VoidCallback? onAction;
 
   /// The order it is about, if any.
   final String order;
@@ -162,6 +173,41 @@ class FirebasePush extends Push {
   bool get enabled => _on && _allowed;
 
   List<String> get _topics => ['all', channel];
+
+  /// The languages with a topic of their own (the relay's
+  /// customerLanguageTopic); Arabic has none.
+  static const _languageTopics = ['en', 'fr'];
+  String _language = 'ar';
+
+  @override
+  Future<void> useLanguage(String language) async {
+    if (language == _language) {
+      return;
+    }
+    _language = language;
+    if (await _ready.future && enabled) {
+      await _joinLanguage();
+    }
+  }
+
+  /// Joins this language's topic and leaves the others'.
+  Future<void> _joinLanguage() async {
+    final messaging = FirebaseMessaging.instance;
+    try {
+      if (!await _apnsReady()) {
+        return;
+      }
+      for (final language in _languageTopics) {
+        if (language == _language) {
+          await messaging.subscribeToTopic('lang-$language');
+        } else {
+          await messaging.unsubscribeFromTopic('lang-$language');
+        }
+      }
+    } catch (error) {
+      debugPrint('Notifications: language topic not joined: $error');
+    }
+  }
 
   @override
   Future<void> start(LinkInbox links) async {
@@ -288,6 +334,7 @@ class FirebasePush extends Push {
     } catch (error) {
       debugPrint('Notifications: topics not joined: $error');
     }
+    await _joinLanguage();
   }
 
   /// An iPhone's APNs token, which Firebase needs first and which can come
@@ -307,7 +354,10 @@ class FirebasePush extends Push {
 
   Future<void> _leave() async {
     try {
-      for (final topic in _topics) {
+      for (final topic in [
+        ..._topics,
+        for (final language in _languageTopics) 'lang-$language',
+      ]) {
         await FirebaseMessaging.instance.unsubscribeFromTopic(topic);
       }
     } catch (error) {

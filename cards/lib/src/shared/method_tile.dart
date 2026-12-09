@@ -57,10 +57,31 @@ class MethodMark extends StatelessWidget {
 }
 
 /// The name a method is shown under.
+/// A payment method's name: the relay's (Arabic) in Arabic, the app's own in
+/// another language, and the relay's for a method this build does not know.
 String methodName(BuildContext context, PaymentMethod method) =>
-    method.provider == 'moamalat'
-    ? AppLocalizations.of(context).bankCards
-    : method.name;
+    providerName(AppLocalizations.of(context), method.provider, method.name);
+
+/// A provider's name in the app's language; [relayName] (the relay's, in
+/// Arabic) in Arabic, and for a provider this build does not know. Also for
+/// a saved payer, which keeps the provider and names it again when shown.
+String providerName(AppLocalizations l10n, String provider, String relayName) {
+  if (provider == 'moamalat') {
+    return l10n.bankCards;
+  }
+  if (l10n.localeName == 'ar' && relayName.isNotEmpty) {
+    return relayName;
+  }
+  return switch (provider) {
+    'sadad' => l10n.methodSadad,
+    'edfali' => l10n.methodEdfali,
+    'mobicash' => l10n.methodMobiCash,
+    'yussor-pay' => l10n.methodYussorPay,
+    'masrafi-pay' => l10n.methodMasrafiPay,
+    'sahara-pay' => l10n.methodSaharaPay,
+    _ => relayName,
+  };
+}
 
 /// One row of the method picker: mark, name, and a radio check.
 class MethodRow extends StatelessWidget {

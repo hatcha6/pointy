@@ -16,6 +16,20 @@ type fakePusher struct {
 	tokens []string
 	last   fcm.Message
 	dead   map[string]bool
+	// sent is each token's last message; conditions each condition's.
+	sent       map[string]fcm.Message
+	conditions map[string]fcm.Message
+}
+
+func (p *fakePusher) SendCondition(_ context.Context, condition string, message fcm.Message) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.conditions == nil {
+		p.conditions = map[string]fcm.Message{}
+	}
+	p.conditions[condition] = message
+	p.last = message
+	return nil
 }
 
 func (p *fakePusher) SendTopic(_ context.Context, topic string, message fcm.Message) error {
@@ -34,6 +48,10 @@ func (p *fakePusher) SendToken(_ context.Context, token string, message fcm.Mess
 	}
 	p.tokens = append(p.tokens, token)
 	p.last = message
+	if p.sent == nil {
+		p.sent = map[string]fcm.Message{}
+	}
+	p.sent[token] = message
 	return nil
 }
 

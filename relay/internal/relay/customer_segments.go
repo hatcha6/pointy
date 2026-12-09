@@ -14,6 +14,7 @@ import (
 	"pointy/relay/internal/control"
 	"pointy/relay/internal/fcm"
 	"pointy/relay/internal/segments"
+	"pointy/relay/internal/traits"
 )
 
 // «دفتر كروت» customer segments (internal/segments): who buys how, what each
@@ -50,6 +51,9 @@ type customerSegmentation struct {
 	stats    []segments.Stats
 	overview segments.Overview
 	insights []segments.Insight
+	// traits are the same customers' behavioral traits; nil when the store
+	// keeps no checkouts.
+	traits *customerTraits
 }
 
 // members are the customers of keys, in id order.
@@ -76,6 +80,12 @@ func (s HTTPServer) customerInsightStore(w http.ResponseWriter) (control.Custome
 // (fresh asks for a new one: an offer or a send acts on who is in a segment
 // now).
 func (s HTTPServer) customerSegmentation(r *http.Request, store control.CustomerInsightStore, fresh bool) (*customerSegmentation, error) {
+	return s.customerSegmentationAt(r.Context(), store, fresh)
+}
+
+// customerSegmentationAt is [HTTPServer.customerSegmentation] outside a
+// request.
+func (s HTTPServer) customerSegmentationAt(ctx context.Context, store control.CustomerInsightStore, fresh bool) (*customerSegmentation, error) {
 	now := s.clock().Now()
 	cache := s.CustomerSegments
 	if cache != nil && !fresh {
@@ -86,7 +96,6 @@ func (s HTTPServer) customerSegmentation(r *http.Request, store control.Customer
 			return value, nil
 		}
 	}
-	ctx := r.Context()
 	facts, err := store.CustomerFacts(ctx)
 	if err != nil {
 		return nil, err
@@ -116,7 +125,7 @@ func (s HTTPServer) customerSegmentation(r *http.Request, store control.Customer
 			since = orderFacts[0].CompletedAt
 		}
 	}
-	rates, _ := s.financeRatesFor(r, since)
+	rates, _ := s.financeRatesAt(ctx, since)
 	orders := make([]segments.Order, 0, len(orderFacts))
 	for _, fact := range orderFacts {
 		revenue, err := control.ParseWalletAmount(fact.Total)
@@ -145,6 +154,9 @@ func (s HTTPServer) customerSegmentation(r *http.Request, store control.Customer
 	value := &customerSegmentation{
 		at: now, profiles: profiles, orders: orders, stats: stats, overview: overview,
 		insights: segments.Insights(stats, overview),
+	}
+	if value.traits, err = s.readCustomerTraits(ctx, profiles, now); err != nil {
+		return nil, err
 	}
 	if cache != nil {
 		cache.mu.Lock()
@@ -273,24 +285,28 @@ func (s HTTPServer) customerSegmentFilter(r *http.Request, filter *control.Custo
 	return segmentation, true, nil
 }
 
-// pushToCustomers sends message to every live device of ids.
-func (s HTTPServer) pushToCustomers(ctx context.Context, store customerAdminStore, ids []string, message fcm.Message, record *control.CustomerNotification) error {
+// pushToCustomers sends message to every live device of ids. A marketing
+// push leaves out whoever had the week's marketing pushes already, and says
+// how many it left out.
+func (s HTTPServer) pushToCustomers(ctx context.Context, store customerAdminStore, ids []string, texts pushText, record *control.CustomerNotification, tag pushTag) (int, error) {
 	insights, ok := s.Store.(control.CustomerInsightStore)
 	if !ok {
-		return errors.New("this relay keeps no customers")
+		return 0, errors.New("this relay keeps no customers")
 	}
-	tokens, err := insights.CustomerPushTokens(ctx, ids)
+	capped := 0
+	if tag.Class == control.PushMarketing {
+		ids, capped = s.underMarketingCap(ctx, ids)
+	}
+	devices, err := insights.CustomerPushDevices(ctx, ids)
 	if err != nil {
-		return err
+		return capped, err
 	}
 	var sessions []control.CustomerSession
 	for _, id := range ids {
-		for _, token := range tokens[id] {
-			sessions = append(sessions, control.CustomerSession{CustomerID: id, PushToken: token})
-		}
+		sessions = append(sessions, devices[id]...)
 	}
-	s.pushToDevices(ctx, store, sessions, message, record)
-	return nil
+	s.pushToDevices(ctx, store, sessions, texts, record, tag)
+	return capped, nil
 }
 
 // --- offers ------------------------------------------------------------------
@@ -388,14 +404,21 @@ func (s HTTPServer) handleCustomerAdminOffers(w http.ResponseWriter, r *http.Req
 }
 
 type customerOfferRequest struct {
-	Name            string     `json:"name"`
-	Title           string     `json:"title"`
-	Description     string     `json:"description"`
-	Kind            string     `json:"kind"`
-	Value           string     `json:"value"`
-	MaxDiscount     string     `json:"max_discount"`
-	MinOrder        string     `json:"min_order"`
-	Segments        []string   `json:"segments"`
+	Name        string   `json:"name"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	Kind        string   `json:"kind"`
+	Value       string   `json:"value"`
+	MaxDiscount string   `json:"max_discount"`
+	MinOrder    string   `json:"min_order"`
+	Segments    []string `json:"segments"`
+	// Personas narrow Segments (or stand alone); Spare leaves holders of
+	// these personas out. Spare omitted is [defaultOfferSpare]; [] spares
+	// no one.
+	Personas []string  `json:"personas"`
+	Spare    *[]string `json:"spare"`
+	// Preview counts who it would be given to, and makes nothing.
+	Preview         bool       `json:"preview"`
 	UsesPerCustomer int        `json:"uses_per_customer"`
 	MaxRedemptions  int        `json:"max_redemptions"`
 	StartsAt        *time.Time `json:"starts_at"`
@@ -410,6 +433,8 @@ type customerOfferRequest struct {
 	GetPercent  string                      `json:"get_percent"`
 	Scope       control.CustomerOfferScope  `json:"scope"`
 	Badge       string                      `json:"badge"`
+	// Texts is its words (and its notice's) in the app's other languages.
+	Texts map[string]control.OfferWords `json:"texts"`
 	// Budget caps the discounts it gives in all ("" or "0": no cap).
 	Budget string `json:"budget"`
 	// Notify, when it has words, tells the recipients (not the holdout) when
@@ -454,16 +479,20 @@ func (s HTTPServer) handleCustomerAdminCreateOffer(w http.ResponseWriter, r *htt
 		return
 	}
 	everyone := request.Audience == control.CustomerOfferForEveryone
-	keys, ok := requestedSegments(request.Segments)
+	keys, personas, ok := parseAudienceKeys(request.Segments, request.Personas)
+	var spare map[string]bool
 	if everyone {
 		// Every customer: told all at once, if told; none held out.
-		keys, ok = map[string]bool{}, len(request.Segments) == 0
+		keys, ok = map[string]bool{}, len(request.Segments) == 0 && len(personas) == 0 && request.Spare == nil
 		for _, key := range segments.Keys {
 			keys[key] = true
 		}
+	} else if ok {
+		spare, ok = offerSpare(request.Spare)
 	}
 	if !ok {
-		writeCustomerError(w, http.StatusBadRequest, "invalid_segments", "segments must name one known segment or more (none for everyone)", nil)
+		writeCustomerError(w, http.StatusBadRequest, "invalid_segments",
+			"name one known segment or persona or more (none for everyone), and spare only known personas", nil)
 		return
 	}
 	var notice control.CustomerOfferNotice
@@ -486,7 +515,17 @@ func (s HTTPServer) handleCustomerAdminCreateOffer(w http.ResponseWriter, r *htt
 		s.customerInternalError(w, "customer segmentation failed", err)
 		return
 	}
-	members := segmentation.members(keys, false)
+	var members []segments.Profile
+	spared := 0
+	if everyone {
+		members = segmentation.members(keys, false)
+	} else {
+		members, spared = spareFrom(segmentation, segmentation.audience(keys, personas, false), spare)
+	}
+	if request.Preview {
+		writeJSON(w, http.StatusOK, map[string]any{"customers": len(members), "spared": spared})
+		return
+	}
 	var recipients []control.CustomerOfferRecipient
 	names := []string{}
 	if !everyone {
@@ -499,13 +538,14 @@ func (s HTTPServer) handleCustomerAdminCreateOffer(w http.ResponseWriter, r *htt
 		}
 	}
 	offer := control.CustomerOffer{
+		Personas: setKeys(personas), Spare: setKeys(spare), Spared: spared,
 		Name: request.Name, Title: request.Title, Description: request.Description, Kind: request.Kind,
 		Value: request.Value, MaxDiscount: request.MaxDiscount, MinOrder: request.MinOrder, Segments: names,
 		UsesPerCustomer: request.UsesPerCustomer, MaxRedemptions: request.MaxRedemptions,
 		EndsAt: request.EndsAt, HoldoutPercent: request.HoldoutPercent, CreatedBy: adminActor(r, request.Actor),
 		Audience: request.Audience, Tiers: request.Tiers, TierUnit: request.TierUnit, BuyQuantity: request.BuyQuantity,
 		GetQuantity: request.GetQuantity, GetPercent: request.GetPercent, Scope: request.Scope, Badge: request.Badge,
-		Budget: request.Budget, Notice: notice,
+		Texts: request.Texts, Budget: request.Budget, Notice: notice,
 	}
 	if request.StartsAt != nil {
 		offer.StartsAt = *request.StartsAt
@@ -545,13 +585,15 @@ func (s HTTPServer) handleCustomerAdminUpdateOffer(w http.ResponseWriter, r *htt
 		return
 	}
 	var request struct {
-		Name        *string          `json:"name"`
-		Title       *string          `json:"title"`
-		Description *string          `json:"description"`
-		Badge       *string          `json:"badge"`
-		EndsAt      optionalTimeJSON `json:"ends_at"`
-		Active      *bool            `json:"active"`
-		Remind      *bool            `json:"remind"`
+		Name        *string `json:"name"`
+		Title       *string `json:"title"`
+		Description *string `json:"description"`
+		Badge       *string `json:"badge"`
+		// Texts, when sent, replaces the offer's other languages whole.
+		Texts  *map[string]control.OfferWords `json:"texts"`
+		EndsAt optionalTimeJSON               `json:"ends_at"`
+		Active *bool                          `json:"active"`
+		Remind *bool                          `json:"remind"`
 		// Actor is the operator: the console names them on every write.
 		Actor string `json:"actor"`
 	}
@@ -559,7 +601,7 @@ func (s HTTPServer) handleCustomerAdminUpdateOffer(w http.ResponseWriter, r *htt
 		return
 	}
 	update := control.CustomerOfferUpdate{Name: request.Name, Title: request.Title, Description: request.Description,
-		Badge: request.Badge, Active: request.Active, Remind: request.Remind}
+		Badge: request.Badge, Texts: request.Texts, Active: request.Active, Remind: request.Remind}
 	if request.EndsAt.set {
 		update.EndsAt = &request.EndsAt.value
 	}
@@ -599,13 +641,14 @@ func (o *optionalTimeJSON) UnmarshalJSON(raw []byte) error {
 
 // customerOfferView is an offer as the app reads it: its terms, scope and
 // badge, never who it was made for.
-func customerOfferView(offer control.CustomerOffer, usesLeft int) map[string]any {
+func customerOfferView(offer control.CustomerOffer, usesLeft int, lang string) map[string]any {
+	words := offer.In(lang)
 	return map[string]any{
-		"id": offer.ID, "title": offer.Title, "description": offer.Description, "kind": offer.Kind,
+		"id": offer.ID, "title": words.Title, "description": words.Description, "kind": offer.Kind,
 		"value": offer.Value, "max_discount": offer.MaxDiscount, "min_order": offer.MinOrder,
 		"tiers": offer.Tiers, "tier_unit": offer.TierUnit, "buy_quantity": offer.BuyQuantity,
 		"get_quantity": offer.GetQuantity, "get_percent": offer.GetPercent, "scope": offer.Scope,
-		"badge": offer.Badge, "ends_at": offer.EndsAt, "uses_left": usesLeft,
+		"badge": words.Badge, "ends_at": offer.EndsAt, "uses_left": usesLeft,
 		"for_everyone": offer.Audience == control.CustomerOfferForEveryone,
 	}
 }
@@ -625,7 +668,7 @@ func (s HTTPServer) handleCustomerOffers(w http.ResponseWriter, r *http.Request,
 	}
 	views := make([]map[string]any, 0, len(offers))
 	for _, offer := range offers {
-		views = append(views, customerOfferView(offer.CustomerOffer, offer.UsesLeft))
+		views = append(views, customerOfferView(offer.CustomerOffer, offer.UsesLeft, customerLanguage(r)))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"offers": views})
 }
@@ -645,27 +688,80 @@ func (s HTTPServer) handlePublicCustomerOffers(w http.ResponseWriter, r *http.Re
 	}
 	views := make([]map[string]any, 0, len(offers))
 	for _, offer := range offers {
-		views = append(views, customerOfferView(offer, offer.UsesPerCustomer))
+		views = append(views, customerOfferView(offer, offer.UsesPerCustomer, customerLanguage(r)))
 	}
-	// The same for every visitor, for a minute.
+	// The same for every visitor in one language, for a minute.
 	w.Header().Set("Cache-Control", "public, max-age=60")
+	w.Header().Add("Vary", "Accept-Language")
 	writeJSON(w, http.StatusOK, map[string]any{"offers": views})
 }
 
-// notifySegments sends a notification to every reachable customer of the
-// segments named (POST /v1/customers/admin/notifications, audience
-// "segments"), and records it as sent to "segments:<keys>".
-func (s HTTPServer) notifySegments(w http.ResponseWriter, r *http.Request, store customerAdminStore, keys []string, title, body, rawLink, campaign, actor string) {
+// audienceRequest is a notification to an audience of segments and personas.
+type audienceRequest struct {
+	Segments, Personas          []string
+	AtTheirHour, Preview        bool
+	Title, Body, Link, Campaign string
+	Actor                       string
+	Texts                       map[string]control.PushWords
+}
+
+// audienceName is how the notification log names an audience:
+// "segments:a,b", "personas:x" or "segments:a;personas:x".
+func audienceName(segmentKeys, personaKeys map[string]bool) string {
+	parts := []string{}
+	for _, dimension := range []struct {
+		name string
+		keys map[string]bool
+	}{{"segments", segmentKeys}, {"personas", personaKeys}} {
+		if len(dimension.keys) == 0 {
+			continue
+		}
+		names := make([]string, 0, len(dimension.keys))
+		for key := range dimension.keys {
+			names = append(names, key)
+		}
+		sort.Strings(names)
+		parts = append(parts, dimension.name+":"+strings.Join(names, ","))
+	}
+	return strings.Join(parts, ";")
+}
+
+// parseAudienceKeys reads the segments and personas of a request; ok false
+// when one is unknown or both are empty.
+func parseAudienceKeys(segmentKeys, personaKeys []string) (map[string]bool, map[string]bool, bool) {
+	chosen := map[string]bool{}
+	if len(strings.Join(segmentKeys, "")) > 0 {
+		var ok bool
+		if chosen, ok = requestedSegments(segmentKeys); !ok {
+			return nil, nil, false
+		}
+	}
+	personas := map[string]bool{}
+	if raw := strings.Join(personaKeys, ","); strings.Trim(raw, ", ") != "" {
+		var ok bool
+		if personas, ok = requestedPersonas(raw); !ok {
+			return nil, nil, false
+		}
+	}
+	return chosen, personas, len(chosen)+len(personas) > 0
+}
+
+// notifySegments sends a notification to every reachable customer of an
+// audience (POST /v1/customers/admin/notifications, audience "segments"),
+// less those the weekly cap on marketing pushes leaves out, now or each at
+// their own hour, and records it as sent to [audienceName].
+func (s HTTPServer) notifySegments(w http.ResponseWriter, r *http.Request, store customerAdminStore, request audienceRequest) {
 	insights, ok := s.customerInsightStore(w)
 	if !ok {
 		return
 	}
-	chosen, ok := requestedSegments(keys)
+	chosen, personas, ok := parseAudienceKeys(request.Segments, request.Personas)
 	if !ok {
-		writeCustomerError(w, http.StatusBadRequest, "invalid_segments", "segments must name one known segment or more", nil)
+		writeCustomerError(w, http.StatusBadRequest, "invalid_segments",
+			"name one known segment or persona or more", nil)
 		return
 	}
-	link, ok := customerNotificationLink(rawLink)
+	link, ok := customerNotificationLink(request.Link)
 	if !ok {
 		writeCustomerError(w, http.StatusBadRequest, "invalid_link", "a link must be a https://cards.dftr.ly/… address", nil)
 		return
@@ -675,28 +771,65 @@ func (s HTTPServer) notifySegments(w http.ResponseWriter, r *http.Request, store
 		s.customerInternalError(w, "customer segmentation failed", err)
 		return
 	}
-	members := segmentation.members(chosen, true)
+	members := segmentation.audience(chosen, personas, true)
 	ids := make([]string, 0, len(members))
 	for _, member := range members {
 		ids = append(ids, member.CustomerID)
 	}
-	names := make([]string, 0, len(chosen))
-	for key := range chosen {
-		names = append(names, key)
-	}
-	sort.Strings(names)
-	message := fcm.Message{Title: title, Body: body, Link: link, Campaign: strings.TrimSpace(campaign)}
-	record := control.CustomerNotification{
-		Audience: "segments:" + strings.Join(names, ","), Title: title, Body: body, Link: link,
-		Campaign: message.Campaign, SentBy: adminActor(r, actor),
-	}
 	ctx := r.Context()
-	if err := s.pushToCustomers(context.WithoutCancel(ctx), store, ids, message, &record); err != nil {
+	kept, capped := s.underMarketingCap(ctx, ids)
+	if request.Preview {
+		writeJSON(w, http.StatusOK, map[string]any{"customers": len(ids), "capped": capped, "kept": len(kept)})
+		return
+	}
+	if request.Title == "" || request.Body == "" {
+		writeCustomerError(w, http.StatusBadRequest, "invalid_notification", "a notification needs a title and words", nil)
+		return
+	}
+	if len(kept) == 0 {
+		message := "no customer in this audience accepts notifications"
+		if capped > 0 {
+			message = "everyone in this audience had this week's notifications already"
+		}
+		writeCustomerError(w, http.StatusConflict, "no_devices", message, nil)
+		return
+	}
+	message := fcm.Message{Title: request.Title, Body: request.Body, Link: link, Campaign: strings.TrimSpace(request.Campaign)}
+	texts, err := operatorPushText(message, request.Texts)
+	if err != nil {
+		writeCustomerError(w, http.StatusBadRequest, "invalid_notification", err.Error(), nil)
+		return
+	}
+	record := control.CustomerNotification{
+		Audience: audienceName(chosen, personas), Title: request.Title, Body: request.Body, Link: link,
+		Campaign: message.Campaign, SentBy: adminActor(r, request.Actor), Capped: capped,
+	}
+	if request.AtTheirHour {
+		// Logged first, so the scheduled sends have a row to count on.
+		record.Scheduled = len(kept)
+		stored, err := store.RecordCustomerNotification(ctx, record)
+		if err != nil {
+			s.customerInternalError(w, "customer notification log failed", err)
+			return
+		}
+		if _, err := s.scheduleAtTheirHour(ctx, segmentation, kept, texts, stored.ID, pushAudience); err != nil {
+			s.customerInternalError(w, "scheduling the notification failed", err)
+			return
+		}
+		s.logger().Info("operator scheduled an audience notification", "audience", stored.Audience,
+			"customers", len(kept), "capped", capped, "actor", stored.SentBy)
+		writeJSON(w, http.StatusOK, map[string]any{"notification": stored, "customers": len(ids)})
+		return
+	}
+	// kept is under the cap already; pushToCustomers reads it again, in case.
+	more, err := s.pushToCustomers(context.WithoutCancel(ctx), store, kept, texts, &record, pushAudience)
+	if err != nil {
 		s.customerInternalError(w, "segment notification failed", err)
 		return
 	}
+	record.Capped += more
 	if record.Devices == 0 {
-		writeCustomerError(w, http.StatusConflict, "no_devices", "no customer in these segments accepts notifications", nil)
+		writeCustomerError(w, http.StatusConflict, "no_devices", "no customer in this audience accepts notifications", nil)
 		return
 	}
 	stored, err := store.RecordCustomerNotification(ctx, record)
@@ -704,8 +837,8 @@ func (s HTTPServer) notifySegments(w http.ResponseWriter, r *http.Request, store
 		s.customerInternalError(w, "customer notification log failed", err)
 		return
 	}
-	s.logger().Info("operator notified segments", "segments", strings.Join(names, ","), "customers", len(ids),
-		"sent", record.Sent, "failed", record.Failed, "actor", record.SentBy)
+	s.logger().Info("operator notified an audience", "audience", stored.Audience, "customers", len(kept),
+		"capped", record.Capped, "sent", record.Sent, "failed", record.Failed, "actor", record.SentBy)
 	status := http.StatusOK
 	if record.Sent == 0 {
 		status = http.StatusBadGateway
@@ -727,4 +860,52 @@ func orZeroAmount(value string) string {
 		return control.FormatWalletAmount(new(big.Rat))
 	}
 	return value
+}
+
+// defaultOfferSpare are spared a discount offer unless the operator says
+// otherwise: they buy on their rhythm, or from their brand, without one.
+var defaultOfferSpare = []string{traits.Routine, traits.BrandLoyal}
+
+// offerSpare reads an offer's spare list; ok false names an unknown persona.
+func offerSpare(raw *[]string) (map[string]bool, bool) {
+	keys := defaultOfferSpare
+	if raw != nil {
+		keys = *raw
+	}
+	if strings.Trim(strings.Join(keys, ","), ", ") == "" {
+		return map[string]bool{}, true
+	}
+	return requestedPersonas(strings.Join(keys, ","))
+}
+
+// spareFrom leaves out of members those holding any of spare, and says how
+// many it left out.
+func spareFrom(segmentation *customerSegmentation, members []segments.Profile, spare map[string]bool) ([]segments.Profile, int) {
+	if len(spare) == 0 {
+		return members, 0
+	}
+	holding := map[string]bool{}
+	for _, id := range segmentation.traits.holders(spare) {
+		holding[id] = true
+	}
+	kept := members[:0:0]
+	for _, member := range members {
+		if !holding[member.CustomerID] {
+			kept = append(kept, member)
+		}
+	}
+	return kept, len(members) - len(kept)
+}
+
+// setKeys are a set's keys, sorted; nil for none.
+func setKeys(set map[string]bool) []string {
+	if len(set) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(set))
+	for key := range set {
+		out = append(out, key)
+	}
+	sort.Strings(out)
+	return out
 }

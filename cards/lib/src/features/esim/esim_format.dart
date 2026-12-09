@@ -187,6 +187,9 @@ class EsimNote extends StatelessWidget {
   }
 }
 
-/// What a promotion's badge says: the operator's own words, or the cut.
+/// What a promotion's badge says: the operator's own words (written in
+/// Arabic, so in Arabic only), or the cut.
 String esimPromoLabel(AppLocalizations l10n, EsimPromo promo) =>
-    promo.badge.isNotEmpty ? promo.badge : l10n.esimPromoOff(promo.percent);
+    promo.badge.isNotEmpty && l10n.localeName == 'ar'
+    ? promo.badge
+    : l10n.esimPromoOff(promo.percent);

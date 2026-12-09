@@ -539,10 +539,24 @@ button.kpi.selected {
 .btn.icon {
   width: 36px;
   padding: 0;
+  /* A square never gives up its width to a search box beside it. */
+  flex: none;
 }
 
 .btn.sm.icon {
   width: 30px;
+}
+
+/* A thumb needs more than a mouse: small buttons grow to a comfortable tap
+   on phones and touch screens, without changing the dense desktop layout. */
+@media (max-width: 760px), (pointer: coarse) {
+  .btn.sm {
+    height: 36px;
+  }
+
+  .btn.sm.icon {
+    width: 36px;
+  }
 }
 
 .spin {
@@ -1557,7 +1571,18 @@ table.table {
   display: flex;
   align-items: center;
   gap: 16px;
-  flex-wrap: wrap;
+}
+
+/* The mark stays beside the title on a phone; long badge rows wrap under
+   the title instead of pushing the whole block below the mark. */
+.shop-hero > :last-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A phone number as a page title reads at the title's size. */
+h1 .mono {
+  font-size: inherit;
 }
 
 .shop-mark {

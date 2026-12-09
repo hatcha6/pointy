@@ -54,13 +54,22 @@ func unpaidReminderDue(order control.CustomerOrder, now time.Time) bool {
 
 // unpaidReminderMessage is what the customer's phone says about order.
 func unpaidReminderMessage(order control.CustomerOrder) fcm.Message {
-	name := strings.TrimSpace(order.ItemName)
-	body := "لم يكتمل دفع طلبك، وما زال بإمكانك إكماله متى شئت."
+	return unpaidReminderMessageIn("ar", order, order.ItemName)
+}
+
+// unpaidReminderMessageIn is unpaidReminderMessage in lang, the order called name.
+func unpaidReminderMessageIn(lang string, order control.CustomerOrder, name string) fcm.Message {
+	name = strings.TrimSpace(name)
+	body := inLanguage(lang, "لم يكتمل دفع طلبك، وما زال بإمكانك إكماله متى شئت.",
+		"Your order was not paid yet. You can finish it whenever you like.",
+		"Le paiement de votre commande n’a pas abouti. Vous pouvez le terminer quand vous voulez.")
 	if name != "" {
-		body = fmt.Sprintf("لم يكتمل دفع «%s»، وما زال بإمكانك إكماله متى شئت.", name)
+		body = inLanguage(lang, fmt.Sprintf("لم يكتمل دفع «%s»، وما زال بإمكانك إكماله متى شئت.", name),
+			fmt.Sprintf("Payment for “%s” was not finished. You can complete it whenever you like.", name),
+			fmt.Sprintf("Le paiement de « %s » n’a pas abouti. Vous pouvez le terminer quand vous voulez.", name))
 	}
 	return fcm.Message{
-		Title:    "طلبك لم يكتمل",
+		Title:    inLanguage(lang, "طلبك لم يكتمل", "Your order is not complete", "Votre commande n’est pas terminée"),
 		Body:     body,
 		Link:     unpaidReminderLink(order),
 		Campaign: "unpaid:" + order.ID,
@@ -190,7 +199,10 @@ func (r *CustomerUnpaidReminders) Round(ctx context.Context) int {
 			Audience: "customer", CustomerID: order.CustomerID, Title: message.Title, Body: message.Body,
 			Link: message.Link, Campaign: message.Campaign, SentBy: UnpaidReminderSender,
 		}
-		if err := s.pushToCustomers(ctx, admin, []string{order.CustomerID}, message, &record); err != nil {
+		texts := func(lang string) fcm.Message {
+			return unpaidReminderMessageIn(lang, order, s.orderNamesIn(ctx, lang).name(order))
+		}
+		if _, err := s.pushToCustomers(ctx, admin, []string{order.CustomerID}, texts, &record, pushUnpaid); err != nil {
 			record.Error = err.Error()
 		}
 		if _, err := admin.RecordCustomerNotification(ctx, record); err != nil {

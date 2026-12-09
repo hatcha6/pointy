@@ -46,6 +46,10 @@ type PreviewCatalog struct {
 	// eSIMs are not on sale.
 	ESIMs     map[string]PreviewESIM
 	ESIMOrder []string
+	// Words are the shelf's words in the other languages, by language and
+	// the catalog's word id ("brand.name:libyana"); a word missing is the
+	// Arabic (lang.go).
+	Words map[string]map[string]string
 }
 
 // PreviewBrand is one brand as its preview and its page show it.

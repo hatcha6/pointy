@@ -24,7 +24,7 @@ import 'package:pointy_cards/src/features/esim/esim_page.dart';
 import 'package:pointy_cards/src/features/esim/esim_page_mode.dart';
 import 'package:pointy_cards/src/features/esim/esim_plan_sheet.dart';
 import 'package:pointy_cards/src/features/esim/esim_search.dart';
-import 'package:pointy_cards/src/features/esim/esim_split.dart';
+import 'package:pointy_cards/src/shared/split_page.dart';
 import 'package:pointy_cards/src/features/esim/esim_store_page.dart';
 import 'package:pointy_cards/src/features/links/cards_link.dart';
 import 'package:pointy_cards/src/shared/cards_scope.dart';
@@ -725,7 +725,7 @@ void main() {
         openOnItsSide,
         const EsimPage(iccid: '8900000000000000001'),
       );
-      expect(find.byType(EsimSplit), findsOneWidget);
+      expect(find.byType(SplitPage), findsOneWidget);
       final l10n = await AppLocalizations.delegate.load(const Locale('ar'));
       final button = tester.getRect(find.byType(FilledButton));
       final title = tester.getRect(find.text(l10n.esimOneStepTitle));

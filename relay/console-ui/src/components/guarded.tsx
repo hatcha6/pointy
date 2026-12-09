@@ -23,16 +23,20 @@ export function useAction<T = unknown>(options: Options = {}) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The failure itself, for a page that reads its code or details.
+  const [lastError, setLastError] = useState<unknown>(null);
 
   async function run(method: string, path: string, body?: unknown): Promise<T | undefined> {
     setBusy(true);
     setError(null);
+    setLastError(null);
     try {
       const result = options.passkey ? await withPasskey<T>(method, path, body) : await request<T>(method, path, body);
       await Promise.all((options.invalidate ?? []).map((queryKey) => queryClient.invalidateQueries({ queryKey })));
       if (options.success) toast.success(options.success);
       return result;
     } catch (caught) {
+      setLastError(caught);
       const described = describeError(caught);
       setError(described.cancelled ? null : described.detail ? `${described.title} ${described.detail}` : described.title);
       if (!described.cancelled) toast.error(described.title, described.detail);
@@ -42,7 +46,7 @@ export function useAction<T = unknown>(options: Options = {}) {
     }
   }
 
-  return { run, busy, error, setError };
+  return { run, busy, error, setError, lastError };
 }
 
 export function PasskeyHint() {

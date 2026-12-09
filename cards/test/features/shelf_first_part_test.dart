@@ -19,8 +19,9 @@ void main() {
   test('a first launch shows the first part, then the whole shelf', () async {
     final whole = Completer<void>();
     final client = MockClient((request) async {
+      // A relay from before v2.
       if (request.url.path != '/v1/customers/catalog') {
-        return json(const {});
+        return http.Response('', 404);
       }
       if (request.url.queryParameters['part'] == 'first') {
         return json({
@@ -59,6 +60,9 @@ void main() {
   test('a first part that arrives after the whole shelf is ignored', () async {
     final first = Completer<void>();
     final client = MockClient((request) async {
+      if (request.url.path != '/v1/customers/catalog') {
+        return http.Response('', 404);
+      }
       if (request.url.queryParameters['part'] == 'first') {
         await first.future;
         return json({...fixtureCatalog, 'partial': true, 'brands': []});

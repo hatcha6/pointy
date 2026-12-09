@@ -303,9 +303,11 @@ func catalog() (map[string]tool, []string) {
 		}},
 		{"cards_customers", tool{
 			title:       "Cards app customers",
-			description: "Daftar Cards app customers with orders, delivered count, total spent, store credit, devices, platforms and last seen. Customers are identified by id only; phone numbers are removed. Segments: active (default), buyers, blocked, deleted, all.",
+			description: "Daftar Cards app customers with orders, delivered count, total spent, store credit, devices, platforms, last seen, their RFM segment and their behavioral personas (internal labels, never shown to customers). Customers are identified by id only; phone numbers are removed. Segments: active (default), buyers, blocked, deleted, all.",
 			params: []param{
 				{name: "segment", kind: "string", description: "Which customers.", enum: []string{"active", "buyers", "blocked", "deleted", "all"}},
+				{name: "rfm", kind: "string", description: "Only customers in these RFM segments, comma separated (see cards_personas for the keys)."},
+				{name: "persona", kind: "string", description: "Only customers holding any of these personas, comma separated (e.g. overdue,brand_loyal)."},
 				{name: "limit", kind: "integer", description: "How many, 1-500 (default 100)."},
 				{name: "offset", kind: "integer", description: "Skip this many (paging)."},
 			},
@@ -314,9 +316,25 @@ func catalog() (map[string]tool, []string) {
 				if segment == "active" {
 					segment = ""
 				}
-				return c.get("/v1/customers/admin/customers", queryOf("segment", segment,
+				return c.get("/v1/customers/admin/customers", queryOf("segment", segment, "rfm", c.str("rfm"), "persona", c.str("persona"),
 					"limit", strconv.Itoa(c.integer("limit", 100, 500)), "offset", strconv.Itoa(c.integer("offset", 0, 1_000_000))))
 			},
+		}},
+		{"cards_personas", tool{
+			title:       "Cards app customer behavior",
+			description: "How Daftar Cards customers behave, not only what they bought: RFM segments, and behavioral personas read from the last 180 days of checkouts (overdue, routine, brand_loyal, explorer, deal_seeker, hesitant, burned, possible_reseller and more) with how many hold each, the thresholds, and the base rates. Also the automatic nudges (off, shadow or live), whom they would choose now, and how many of those sent, held out or only watched bought within three days. Personas are internal labels; never quote them to a customer.",
+			run: func(c *call) (any, error) {
+				return c.several(map[string]string{
+					"segments": "/v1/customers/admin/segments",
+					"personas": "/v1/customers/admin/traits",
+					"nudges":   "/v1/customers/admin/nudges",
+				}), nil
+			},
+		}},
+		{"cards_followups", tool{
+			title:       "Cards app follow-up queues",
+			description: "Customers a persona puts in front of the operator, not yet handled: burned (their last paid order was refunded), resellers (many recipients in a month) and hesitant (orders left unpaid, with the payment errors Dafa recorded). Customers by id only; phone numbers are removed.",
+			run:         func(c *call) (any, error) { return c.get("/v1/customers/admin/queues", nil) },
 		}},
 		{"cards_orders", tool{
 			title:       "Cards app orders",

@@ -84,26 +84,19 @@ class _EsimEntryState extends State<EsimEntry>
             _fly();
           }
         });
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(
-            CardsSpace.gutter,
-            CardsSpace.xl,
-            CardsSpace.gutter,
-            0,
-          ),
-          child: Pressable(
-            onTap: () {
-              Haptics.tap();
-              EsimStorePage.open(context, from: context);
-            },
-            child: // The shelf opens out of the banner.
-            ContainerSource(
-              child: _Banner(
-                flight: _flight,
-                from: _lowest(shelf),
-                countries: esimBannerCountries(shelf),
-                promo: _bestPromo(shelf),
-              ),
+        // Placed on the shelf by [HomeBanners], beside the temp mail's.
+        return Pressable(
+          onTap: () {
+            Haptics.tap();
+            EsimStorePage.open(context, from: context);
+          },
+          child: // The shelf opens out of the banner.
+          ContainerSource(
+            child: _Banner(
+              flight: _flight,
+              from: _lowest(shelf),
+              countries: esimBannerCountries(shelf),
+              promo: _bestPromo(shelf),
             ),
           ),
         );
@@ -268,11 +261,15 @@ class _Banner extends StatelessWidget {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                l10n.esimEntryAction,
-                                style: theme.textTheme.labelLarge?.copyWith(
-                                  color: const Color(0xFF0A5A55),
-                                  fontWeight: FontWeight.w700,
+                              Flexible(
+                                child: Text(
+                                  l10n.esimEntryAction,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelLarge?.copyWith(
+                                    color: const Color(0xFF0A5A55),
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                               if (wide) ...[

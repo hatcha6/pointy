@@ -49,6 +49,12 @@ type webPage struct {
 	schema []map[string]any
 	// content is the page as HTML (trusted: built by static.go).
 	content string
+	// lang is the page's language and locale its og:locale; alternates
+	// the same page in each language, by language (hreflang), for a page
+	// listed in its own.
+	lang       string
+	locale     string
+	alternates map[string]string
 }
 
 type offer struct {
@@ -67,24 +73,52 @@ type pages struct {
 	// read is whether the shelf could be read; without it no page claims a
 	// brand is missing.
 	read bool
+	// lang is the page's language (lang.go): "ar", "en" or "fr"; path the
+	// address asked for, in Arabic (without ?lang=).
+	lang string
+	path string
 }
 
 func (h *Handler) pages(r *http.Request) pages {
 	shelf, ok := h.previews.shelf(r.Context())
-	return pages{h: h, origin: h.origin, shelf: shelf, read: ok && len(shelf.Brands) > 0}
+	path := r.URL.Path
+	if item := r.URL.Query().Get("item"); item != "" {
+		path += "?item=" + url.QueryEscape(item)
+	}
+	return pages{h: h, origin: h.origin, shelf: shelf, read: ok && len(shelf.Brands) > 0,
+		lang: pageLanguage(r.URL.Query().Get("lang")), path: path}
 }
 
-// pageFor is the page at name ("brand/libyana"), on the card ?item= names.
+// pageFor is the page at name ("brand/libyana"), on the card ?item= names,
+// in the language ?lang= names.
 func (h *Handler) pageFor(r *http.Request, name string) webPage {
+	p := h.pages(r)
+	page := p.pageAt(r, name)
+	page.lang, page.locale = p.lang, p.locale()
+	if page.canonical == "" || page.noindex {
+		return page
+	}
+	base := strings.TrimSuffix(strings.TrimSuffix(page.canonical, "?lang="+p.lang), "&lang="+p.lang)
+	if in(base, p.lang) != page.canonical {
+		// Listed only in another language (a legal text the app has only in Arabic).
+		return page
+	}
+	page.alternates = map[string]string{}
+	for _, lang := range siteLanguages {
+		page.alternates[lang] = in(base, lang)
+	}
+	return page
+}
+
+func (p pages) pageAt(r *http.Request, name string) webPage {
 	section, key, _ := strings.Cut(name, "/")
 	key, _, _ = strings.Cut(key, "/")
-	p := h.pages(r)
 	switch section {
 	case "":
 		return p.home()
 	case "category":
-		if name, ok := p.shelf.Categories[key]; ok {
-			return p.category(key, name)
+		if _, ok := p.shelf.Categories[key]; ok {
+			return p.category(key, p.categoryName(key))
 		}
 		return p.missing()
 	case "brand":
@@ -110,10 +144,11 @@ func (h *Handler) pageFor(r *http.Request, name string) webPage {
 // plain is a page with the shelf's own words and nothing of its own.
 func (p pages) plain() webPage {
 	return webPage{
-		status:      http.StatusOK,
-		title:       siteName,
-		description: siteDescription,
-		picture:     "og/site." + p.h.previews.site().id + ".jpg",
+		status: http.StatusOK,
+		title:  p.site(),
+		description: p.say(siteDescription, "Phone, internet and gaming cards, delivered instantly",
+			"Cartes télécom, internet et jeux, livrées aussitôt"),
+		picture: "og/site." + p.h.previews.site().id + ".jpg",
 	}
 }
 
@@ -128,17 +163,31 @@ func (p pages) missing() webPage {
 	return page
 }
 
+// homeTitle and homeDescription are the shelf's, in the page's language.
+func (p pages) homeTitle() string {
+	return p.say(homeTitle, siteLatinName+" | Phone, internet and gaming cards in Libya",
+		"Daftar Cartes | Cartes télécom, internet et jeux en Libye")
+}
+
+func (p pages) homeDescription() string {
+	return p.say(homeDescription,
+		"Buy Libyana, Al Madar and internet cards, and gaming and gift cards such as PUBG, PlayStation and iTunes, "+
+			"online in Libya from "+siteLatinName+". Pay online and get them instantly.",
+		"Achetez des cartes Libyana, Al Madar et internet, et des cartes de jeux et cadeaux comme PUBG, PlayStation et iTunes, "+
+			"en ligne en Libye sur Daftar Cartes. Payez en ligne et recevez-les aussitôt.")
+}
+
 func (p pages) home() webPage {
 	page := p.plain()
-	page.canonical = "/"
-	page.title, page.shareTitle = homeTitle, siteName
-	page.description = homeDescription
+	page.canonical = p.at("/")
+	page.title, page.shareTitle = p.homeTitle(), p.site()
+	page.description = p.homeDescription()
 	page.schema = []map[string]any{p.organization(), {
 		"@type":      "WebSite",
 		"@id":        p.origin + "/#site",
 		"url":        p.origin + "/",
 		"name":       siteName,
-		"inLanguage": "ar",
+		"inLanguage": siteLanguages,
 		"alternateName": []string{
 			siteLatinName, "دفتر",
 		},
@@ -149,7 +198,7 @@ func (p pages) home() webPage {
 		for i, key := range categories {
 			list = append(list, map[string]any{
 				"@type": "ListItem", "position": i + 1,
-				"name": p.shelf.Categories[key], "url": p.origin + categoryPath(key),
+				"name": p.categoryName(key), "url": p.origin + p.at(categoryPath(key)),
 			})
 		}
 		page.schema = append(page.schema, map[string]any{"@type": "ItemList", "itemListElement": list})
@@ -160,23 +209,26 @@ func (p pages) home() webPage {
 
 func (p pages) category(key, name string) webPage {
 	page := p.plain()
-	page.canonical = categoryPath(key)
-	page.title = "كروت " + name + " في " + country + " | " + siteName
-	page.description = "تصفّح كروت " + name + " واشترِها أونلاين في " + country + " من " + siteName +
-		p.brandNames(key) + ". ادفع إلكترونياً وتصلك فوراً."
-	crumbs := []crumb{{"الرئيسية", "/"}, {name, page.canonical}}
+	page.canonical = p.at(categoryPath(key))
+	page.title = p.say("كروت "+name+" في "+country, name+" cards in Libya", "Cartes "+name+" en Libye") + " | " + p.site()
+	page.description = p.say("تصفّح كروت "+name+" واشترِها أونلاين في "+country+" من "+siteName,
+		"Browse "+name+" cards and buy them online in Libya from "+siteLatinName,
+		"Parcourez les cartes "+name+" et achetez-les en ligne en Libye sur Daftar Cartes") +
+		p.brandNames(key) + p.say(". ادفع إلكترونياً وتصلك فوراً.", ". Pay online and get them instantly.",
+		". Payez en ligne et recevez-les aussitôt.")
+	crumbs := []crumb{p.homeCrumb(), {name, page.canonical}}
 	brands := p.brandsIn(key)
 	list := make([]map[string]any, 0, len(brands))
 	for i, brandKey := range brands {
 		list = append(list, map[string]any{
 			"@type": "ListItem", "position": i + 1,
-			"name": p.shelf.Brands[brandKey].Name, "url": p.origin + brandPath(brandKey),
+			"name": p.brandName(brandKey), "url": p.origin + p.at(brandPath(brandKey)),
 		})
 	}
 	page.schema = []map[string]any{
 		{
 			"@type": "CollectionPage", "@id": p.origin + page.canonical, "url": p.origin + page.canonical,
-			"name": page.title, "description": page.description, "inLanguage": "ar",
+			"name": page.title, "description": page.description, "inLanguage": p.lang,
 			"isPartOf":   map[string]any{"@id": p.origin + "/#site"},
 			"mainEntity": map[string]any{"@type": "ItemList", "itemListElement": list},
 		},
@@ -191,21 +243,22 @@ func (p pages) category(key, name string) webPage {
 func (p pages) brand(key string, brand PreviewBrand, itemKey string) webPage {
 	b := p.h.previews.brandBanner(key, brand)
 	picture := "og/brand/" + url.PathEscape(key) + "." + b.id + ".jpg"
-	phrase := brandPhrase(brand)
+	phrase := p.brandPhrase(key, brand)
+	brandName := p.brandName(key)
 	prices := pricesOf(brand.Items)
 	currency := p.shelf.Currency
-	page := webPage{status: http.StatusOK, picture: picture, canonical: brandPath(key)}
-	crumbs := []crumb{{"الرئيسية", "/"}}
-	if name, ok := p.shelf.Categories[brand.Category]; ok {
-		crumbs = append(crumbs, crumb{name, categoryPath(brand.Category)})
+	page := webPage{status: http.StatusOK, picture: picture, canonical: p.at(brandPath(key))}
+	crumbs := []crumb{p.homeCrumb()}
+	if _, ok := p.shelf.Categories[brand.Category]; ok {
+		crumbs = append(crumbs, crumb{p.categoryName(brand.Category), p.at(categoryPath(brand.Category))})
 	}
-	crumbs = append(crumbs, crumb{brand.Name, page.canonical})
+	crumbs = append(crumbs, crumb{brandName, page.canonical})
 
 	product := map[string]any{
 		"@type":    "Product",
 		"image":    []string{p.origin + "/" + picture},
-		"brand":    map[string]any{"@type": "Brand", "name": brand.Name},
-		"category": p.shelf.Categories[brand.Category],
+		"brand":    map[string]any{"@type": "Brand", "name": brandName},
+		"category": p.categoryName(brand.Category),
 	}
 	if len(brand.Aliases) > 0 {
 		product["alternateName"] = brand.Aliases
@@ -219,12 +272,14 @@ func (p pages) brand(key string, brand PreviewBrand, itemKey string) webPage {
 	}
 	if chosen != nil && chosen.Available {
 		item := *chosen
-		name := brand.Name + " " + p.itemName(brand, item)
-		page.canonical = itemPath(key, item.Key)
-		crumbs = append(crumbs, crumb{p.itemName(brand, item), page.canonical})
-		page.title = name + priced(" بسعر ", item.Price, currency) + " | " + siteName
-		page.description = "اشترِ " + name + " أونلاين في " + country + " من " + siteName +
-			priced(" بسعر ", item.Price, currency) + ". ادفع إلكترونياً ويصلك فوراً."
+		name := brandName + " " + p.itemName(key, brand, item)
+		page.canonical = p.at(itemPath(key, item.Key))
+		crumbs = append(crumbs, crumb{p.itemName(key, brand, item), page.canonical})
+		page.title = name + p.priced(p.say(" بسعر ", " for ", " à "), item.Price, currency) + " | " + p.site()
+		page.description = p.say("اشترِ "+name+" أونلاين في "+country+" من "+siteName,
+			"Buy "+name+" online in Libya from "+siteLatinName,
+			"Achetez "+name+" en ligne en Libye sur Daftar Cartes") +
+			p.priced(p.say(" بسعر ", " for ", " à "), item.Price, currency) + ". " + p.payLine()
 		page.offer = &offer{price: item.Price, currency: currency, available: true}
 		product["name"] = name
 		product["sku"] = item.Key
@@ -237,9 +292,11 @@ func (p pages) brand(key string, brand PreviewBrand, itemKey string) webPage {
 		}
 	} else {
 		chosen = nil
-		page.title = phrase + " في " + country + priced(" من ", prices.low, currency) + " | " + siteName
-		page.description = phrase + " أونلاين في " + country + " من " + siteName +
-			priced("، والأسعار تبدأ من ", prices.low, currency) + ". ادفع إلكترونياً ويصلك فوراً."
+		page.title = phrase + p.say(" في "+country, " in Libya", " en Libye") +
+			p.priced(p.say(" من ", " from ", " dès "), prices.low, currency) + " | " + p.site()
+		page.description = phrase + p.say(" أونلاين في "+country+" من "+siteName, " online in Libya from "+siteLatinName,
+			" en ligne en Libye sur Daftar Cartes") +
+			p.priced(p.say("، والأسعار تبدأ من ", ", with prices from ", ", à partir de "), prices.low, currency) + ". " + p.payLine()
 		product["name"] = phrase
 		if prices.count > 0 {
 			availability := "https://schema.org/OutOfStock"
@@ -340,49 +397,57 @@ func (p pages) brandNames(category string) string {
 		if len(names) == 4 {
 			break
 		}
-		names = append(names, p.shelf.Brands[key].Name)
+		names = append(names, p.brandName(key))
 	}
 	if len(names) == 0 {
 		return ""
+	}
+	switch p.lang {
+	case "en":
+		return ", such as " + strings.Join(names, ", ")
+	case "fr":
+		return ", comme " + strings.Join(names, ", ")
 	}
 	return "، مثل " + strings.Join(names, " و")
 }
 
 // itemName is a card's label, with its country where the brand sells the
 // same card for several.
-func (p pages) itemName(brand PreviewBrand, item PreviewItem) string {
+func (p pages) itemName(key string, brand PreviewBrand, item PreviewItem) string {
+	label := p.itemLabel(key, item)
 	if item.Country == "" {
-		return item.Label
+		return label
 	}
 	for _, other := range brand.Items {
 		if other.Country != item.Country {
-			if name := p.shelf.Countries[item.Country]; name != "" {
-				return item.Label + " " + name
+			if name := p.countryName(item.Country); name != "" {
+				return label + " " + name
 			}
-			return item.Label + " " + item.Country
+			return label + " " + item.Country
 		}
 	}
-	return item.Label
+	return label
 }
 
 // brandPhrase is how people ask for a brand's cards: «كروت شحن ليبيانا»,
-// «شحن ببجي موبايل», «مفتاح لعبة Arma 3».
-func brandPhrase(brand PreviewBrand) string {
+// «شحن ببجي موبايل», «مفتاح لعبة Arma 3»; "Libyana top-up cards".
+func (p pages) brandPhrase(key string, brand PreviewBrand) string {
+	name := p.brandName(key)
 	switch brand.Category {
 	case "telecom", "intl_topup":
-		return "كروت شحن " + brand.Name
+		return p.say("كروت شحن "+name, name+" top-up cards", "Cartes de recharge "+name)
 	case "internet":
-		return "كروت إنترنت " + brand.Name
+		return p.say("كروت إنترنت "+name, name+" internet cards", "Cartes internet "+name)
 	case "gaming":
-		return "شحن " + brand.Name
+		return p.say("شحن "+name, name+" top-up", "Recharge "+name)
 	case "game_keys":
-		return "مفتاح لعبة " + brand.Name
+		return p.say("مفتاح لعبة "+name, name+" game key", "Clé de jeu "+name)
 	case "gift_cards":
-		return "بطاقات " + brand.Name
+		return p.say("بطاقات "+name, name+" gift cards", "Cartes cadeaux "+name)
 	case "tv":
-		return "اشتراك " + brand.Name
+		return p.say("اشتراك "+name, name+" subscription", "Abonnement "+name)
 	}
-	return "كروت " + brand.Name
+	return p.say("كروت "+name, name+" cards", "Cartes "+name)
 }
 
 type priceRange struct {
@@ -424,11 +489,17 @@ func priced(lead, price, currency string) string {
 }
 
 // money writes a price as people read it: "5 د.ل", "10.25 د.ل".
-func money(price, currency string) string {
+func money(price, currency string) string { return moneyIn("ar", price, currency) }
+
+// moneyIn is money in lang: "5 LYD" in English and French.
+func moneyIn(lang, price, currency string) string {
 	if strings.Contains(price, ".") {
 		price = strings.TrimRight(strings.TrimRight(price, "0"), ".")
 	}
 	if currency == "LYD" || currency == "" {
+		if lang == "en" || lang == "fr" {
+			return price + " LYD"
+		}
 		return price + " د.ل"
 	}
 	return price + " " + currency

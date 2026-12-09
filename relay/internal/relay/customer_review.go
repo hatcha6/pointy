@@ -55,6 +55,7 @@ func (s HTTPServer) startReviewPayment(
 // pays it, anything else is a wrong code (the attempt is already counted).
 func (s HTTPServer) confirmReviewPayment(
 	w http.ResponseWriter,
+	r *http.Request,
 	ctx context.Context,
 	orders control.CustomerOrderStore,
 	cards control.VoucherStore,
@@ -65,11 +66,11 @@ func (s HTTPServer) confirmReviewPayment(
 		s.Customers.ReviewCode == "" {
 		attemptsLeft := max(0, maxWalletOTPAttempts-order.OTPAttempts)
 		if attemptsLeft == 0 {
-			s.closeCustomerOrderAnswer(w, ctx, orders, order, walletCodeOTPAttemptsExceeded, "too many wrong codes")
+			s.closeCustomerOrderAnswer(w, r, ctx, orders, order, walletCodeOTPAttemptsExceeded, "too many wrong codes")
 			return
 		}
 		writeCustomerError(w, http.StatusUnprocessableEntity, walletCodeOTPRejected, walletFailureMessage(walletCodeOTPRejected),
-			map[string]any{"order": customerOrderPayload(order, nil, false), "attempts_left": attemptsLeft})
+			map[string]any{"order": s.orderPayload(r, order, nil, false), "attempts_left": attemptsLeft})
 		return
 	}
 	paid, _, err := orders.PayCustomerOrder(ctx, order.ID, order.PaymentID)
@@ -79,7 +80,7 @@ func (s HTTPServer) confirmReviewPayment(
 	}
 	s.logger().Info("review order paid (simulated)", "order_id", order.ID)
 	paid, codes, pending := s.advanceCustomerOrder(ctx, orders, cards, paid, true)
-	writeJSON(w, http.StatusOK, map[string]any{"order": customerOrderPayload(paid, codes, pending)})
+	writeJSON(w, http.StatusOK, map[string]any{"order": s.orderPayload(r, paid, codes, pending)})
 }
 
 // reviewSuppliers is the card configuration a review order is bought with:

@@ -14,7 +14,10 @@ import (
 // customerSettings is the raw «دفتر كروت» sign-in configuration.
 type customerSettings struct {
 	// OTPTemplate is the approved Resala template the codes go out with.
-	OTPTemplate    string
+	OTPTemplate string
+	// OTPTemplates are the same message approved in English and French
+	// ("en", "fr"); a language left empty is sent the Arabic.
+	OTPTemplates   map[string]string
 	AndroidAppHash string
 	TestMode       bool
 	CodeTTL        time.Duration
@@ -135,6 +138,7 @@ func buildCustomerConfig(settings customerSettings) (relayserver.CustomerConfig,
 				Timeout: timeout,
 			}),
 			TemplateID:     template,
+			Templates:      settings.OTPTemplates,
 			AndroidAppHash: hash,
 			Test:           settings.SMS.TestMode,
 		}

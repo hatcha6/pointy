@@ -36,7 +36,7 @@ func scanCustomer(row pgx.Row) (Customer, error) {
 }
 
 const selectCustomerSessionColumns = `id, customer_id, access_hash, refresh_hash, previous_refresh_hash,
-	rotated_at, rotation_confirmed_at, device_id, device_name, platform, created_at, last_seen_at, access_expires_at, expires_at, push_token`
+	rotated_at, rotation_confirmed_at, device_id, device_name, platform, created_at, last_seen_at, access_expires_at, expires_at, push_token, language`
 
 func scanCustomerSession(row pgx.Row) (CustomerSession, error) {
 	var session CustomerSession
@@ -44,7 +44,7 @@ func scanCustomerSession(row pgx.Row) (CustomerSession, error) {
 	if err := row.Scan(
 		&session.ID, &session.CustomerID, &session.AccessHash, &session.RefreshHash, &session.PreviousRefreshHash,
 		&rotatedAt, &confirmedAt, &session.DeviceID, &session.DeviceName, &session.Platform, &session.CreatedAt,
-		&session.LastSeenAt, &session.AccessExpiresAt, &session.ExpiresAt, &session.PushToken,
+		&session.LastSeenAt, &session.AccessExpiresAt, &session.ExpiresAt, &session.PushToken, &session.Language,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return CustomerSession{}, ErrCustomerSessionNotFound

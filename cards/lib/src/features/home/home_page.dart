@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:pointy_brand/pointy_brand.dart';
 
 import 'brand_shelf.dart';
+import 'home_banners.dart';
 import 'brand_tile.dart';
 import '../bundle/bundle_tile.dart';
 import '../../../l10n/generated/app_localizations.dart';
@@ -28,7 +29,6 @@ import '../brand/brand_page.dart';
 import '../search/search_result_row.dart';
 import '../../data/models/esim.dart';
 import '../../shared/cards_scope.dart';
-import '../esim/esim_entry.dart';
 import '../offers/offers_entry.dart';
 import '../esim/esim_search.dart';
 import '../shelf/shelf_model.dart';
@@ -402,7 +402,7 @@ class _HomePageState extends State<HomePage>
         ),
       ],
       piece(OffersEntry(shelf: shelf)),
-      piece(const EsimEntry()),
+      piece(const HomeBanners()),
       if (shelf.buyAgain.isNotEmpty) ...[
         piece(SectionHeader(title: l10n.buyAgainTitle)),
         piece(_BuyAgainShelf(entries: shelf.buyAgain)),
@@ -552,8 +552,8 @@ class _TitleBlock extends StatelessWidget {
   }
 }
 
-/// Search and the category bar, pinned. A hairline appears under it once
-/// content scrolls beneath.
+/// Search and the category bar, pinned, covered once content scrolls
+/// beneath ([_HardEdge]).
 class _SearchAndCategories extends SliverPersistentHeaderDelegate {
   _SearchAndCategories({
     required this.shelf,
@@ -596,16 +596,24 @@ class _SearchAndCategories extends SliverPersistentHeaderDelegate {
     bool overlapsContent,
   ) {
     final scrolled = overlapsContent || shrinkOffset > 0;
-    // No strip: the shelf scrolls on underneath, and once it does, iOS's
-    // soft scroll edge keeps the search and the categories readable.
+    // No strip at rest: the shelf scrolls on underneath, and once it does
+    // the header covers it ([_HardEdge]).
     return Stack(
       fit: StackFit.expand,
+      clipBehavior: Clip.none,
       children: [
-        TweenAnimationBuilder<double>(
-          tween: Tween(end: scrolled ? 1 : 0),
-          duration: CardsMotion.standard,
-          curve: CardsMotion.curve,
-          builder: (context, amount, _) => GlassEdge(amount: amount),
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          // Past the header, so what scrolls under dissolves into it.
+          bottom: -_HardEdge.fade,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: scrolled ? 1 : 0),
+            duration: CardsMotion.standard,
+            curve: CardsMotion.curve,
+            builder: (context, amount, _) => _HardEdge(amount: amount),
+          ),
         ),
         Padding(
           padding: column,
@@ -639,6 +647,64 @@ class _SearchAndCategories extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(covariant _SearchAndCategories oldDelegate) => true;
+}
+
+/// The pinned search and categories' cover once the shelf scrolls under
+/// them: iOS's "hard" scroll edge, the one Apple keeps for a pinned row of
+/// text. The soft edge alone ([GlassEdge]) is clear at its foot, which is
+/// where the category labels sit: a card's art ran right behind them,
+/// unreadable (and on the web, with no blur, all the more). The page's own
+/// colour, nearly solid, covers the whole header, with the blur under it
+/// where the phone has one, and a short fade beneath it so the cards
+/// dissolve rather than end at a line. Only fills: nothing to blur twice.
+/// (Where the system draws Liquid Glass the categories are its glass chips,
+/// each its own capsule, and keep the soft edge.)
+class _HardEdge extends StatelessWidget {
+  const _HardEdge({required this.amount});
+
+  final double amount;
+
+  /// How far below the header the cover fades out.
+  static const double fade = CardsSpace.lg;
+
+  @override
+  Widget build(BuildContext context) {
+    if (amount <= 0) {
+      return const SizedBox.expand();
+    }
+    final page = Theme.of(context).scaffoldBackgroundColor;
+    final cover = page.withValues(alpha: 0.92 * amount);
+    return IgnorePointer(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          GlassEdge(amount: amount),
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: fade,
+            child: ColoredBox(color: cover),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: fade,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [cover, page.withValues(alpha: 0)],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Airbnb's category bar: an icon over a label, the unchosen ones dimmed, the

@@ -31,6 +31,9 @@ import 'features/my_cards/my_cards_memory.dart';
 import 'features/runner/runner_audio.dart';
 import 'features/runner/runner_board.dart';
 import 'features/runner/runner_records.dart';
+import 'features/temp_mail/temp_mail_model.dart';
+import 'data/api/mail_tm_api.dart';
+import 'data/vault/temp_mail_vault.dart';
 import 'shared/art_preloader.dart';
 
 /// Everything the screens use, built once at launch. Screens get it from
@@ -56,9 +59,18 @@ class CardsDependencies {
     EsimVault? esimVault,
     EsimCompatibility? esimCompatibility,
     RunnerAudio? runnerAudio,
+    TempMail? tempMail,
     this.preferences,
     this.art,
   }) : settings = settings ?? AppSettings(),
+       tempMail =
+           tempMail ??
+           TempMail(
+             api: MailTmApi(),
+             vault: MemoryTempMailVault(),
+             available: false,
+             followLifecycle: false,
+           ),
        runnerAudio = runnerAudio ?? NoRunnerAudio(),
        accounts = accounts ?? SavedAccounts(preferences: preferences),
        esim =
@@ -160,6 +172,7 @@ class CardsDependencies {
     final sessions = SecureSessionStore();
     final api = RelayApi(baseUrl: config.relayBaseUrl, sessions: sessions);
     final settings = AppSettings(preferences: preferences);
+    api.language = () => settings.locale.languageCode;
     final analytics = PostHogAnalytics.forConfig(config);
     late final AuthRepository auth;
     final attribution = AttributionRepository(
@@ -210,6 +223,14 @@ class CardsDependencies {
         preferences: preferences,
       ),
       runnerAudio: MixedRunnerAudio(),
+      // mail.tm answers browsers from its own site only, and its terms
+      // forbid a proxy: the box is the phone apps'.
+      tempMail: TempMail(
+        api: MailTmApi(),
+        vault: SecureTempMailVault(),
+        available: !kIsWeb,
+        analytics: analytics,
+      ),
       preferences: preferences,
     );
   }
@@ -264,6 +285,9 @@ class CardsDependencies {
 
   /// Small per-device choices (the last payment method). Null in tests.
   final SharedPreferencesAsync? preferences;
+
+  /// «بريد مؤقت»: a throwaway mailbox at mail.tm, one at a time.
+  final TempMail tempMail;
 
   /// The waiting game's sounds: silent unless the app is the real one.
   final RunnerAudio runnerAudio;

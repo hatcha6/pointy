@@ -34,6 +34,10 @@ abstract class Analytics {
   /// already known of them stays: the first answer is the one that counts.
   void setPersonOnce(Map<String, Object> properties);
 
+  /// A fact every later event carries (the app's language), as the build's
+  /// channel does. Kept across a sign-out.
+  void describe(String key, Object value);
+
   /// The customer signed out: this device starts over as nobody.
   void reset();
 
@@ -127,6 +131,9 @@ class NoAnalytics implements Analytics {
   void setPersonOnce(Map<String, Object> properties) {}
 
   @override
+  void describe(String key, Object value) {}
+
+  @override
   void reset() {}
 
   @override
@@ -209,7 +216,10 @@ class PostHogAnalytics implements Analytics {
         ..inAppIncludes.add('package:pointy_cards');
       await Posthog().setup(setup);
       // Every event says which build sent it, as the relay's catalog does.
-      await Posthog().register('channel', config.channel);
+      _described['channel'] = config.channel;
+      for (final MapEntry(:key, :value) in _described.entries) {
+        await Posthog().register(key, value);
+      }
     } catch (error) {
       // Analytics never stands in the customer's way.
       debugPrint('PostHog did not start: $error');
@@ -235,8 +245,22 @@ class PostHogAnalytics implements Analytics {
     () => Posthog().setPersonProperties(userPropertiesToSetOnce: properties),
   );
 
+  /// What [describe] said, said again after a sign-out: a reset forgets it.
+  final Map<String, Object> _described = {};
+
   @override
-  void reset() => _quietly(() => Posthog().reset());
+  void describe(String key, Object value) {
+    _described[key] = value;
+    _quietly(() => Posthog().register(key, value));
+  }
+
+  @override
+  void reset() => _quietly(() async {
+    await Posthog().reset();
+    for (final MapEntry(:key, :value) in _described.entries) {
+      await Posthog().register(key, value);
+    }
+  });
 
   @override
   Future<bool> isEnabled(String key) async {

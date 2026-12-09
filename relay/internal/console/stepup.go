@@ -98,6 +98,8 @@ var stepUpRules = []stepUpRule{
 	// A campaign's reward is credit every customer it brings is given.
 	rule(http.MethodPost, "/v1/customers/admin/campaigns"),
 	rule(http.MethodPatch, "/v1/customers/admin/campaigns/*"),
+	// Turning an automatic nudge live sends pushes with no one pressing send.
+	rule(http.MethodPut, "/v1/customers/admin/nudges/*"),
 	// Who can get in.
 	rule(http.MethodPost, "/operators/invite"),
 	rule(http.MethodPost, "/operators/*/disable"),

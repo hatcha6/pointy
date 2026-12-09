@@ -292,7 +292,7 @@ class _SlowCatalog extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    if (request.url.path == '/v1/customers/catalog') {
+    if (request.url.path == '/v2/customers/catalog') {
       await Future<void>.delayed(takes);
     }
     return inner.send(request);

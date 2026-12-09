@@ -185,24 +185,55 @@ func (c CustomerConfig) isReviewPhone(phone string) bool {
 	return ok && review == phone
 }
 
+// sendCustomerOTP texts code in the language the app asked in, where the
+// sender can; Arabic otherwise.
+func (s HTTPServer) sendCustomerOTP(r *http.Request, phone, code string) error {
+	if sender, ok := s.Customers.Sender.(customerOTPLanguageSender); ok {
+		return sender.SendCustomerOTPIn(r.Context(), phone, code, customerLanguage(r))
+	}
+	return s.Customers.Sender.SendCustomerOTP(r.Context(), phone, code)
+}
+
 // ResalaCustomerOTPSender texts codes with an approved Resala template. $1 is
 // the code in the sentence and $2 the same code again, for the domain-bound
 // autofill line ("@cards.dftr.ly #$2") the template ends with: Resala takes
 // each variable once, so the code cannot be $1 twice. $3, when AndroidAppHash
 // is set, is the app's SMS Retriever hash.
+//
+// Templates are the same message approved in the app's other languages
+// ("en", "fr"), sent to a customer whose app asked in that language; a
+// language without one (and every app from before) gets TemplateID, Arabic.
 type ResalaCustomerOTPSender struct {
 	Client         *resala.Client
 	TemplateID     string
+	Templates      map[string]string
 	AndroidAppHash string
 	Test           bool
 }
 
+// customerOTPLanguageSender texts the code in the customer's language.
+type customerOTPLanguageSender interface {
+	SendCustomerOTPIn(ctx context.Context, phone, code, lang string) error
+}
+
 func (r ResalaCustomerOTPSender) SendCustomerOTP(ctx context.Context, phone, code string) error {
+	return r.SendCustomerOTPIn(ctx, phone, code, "ar")
+}
+
+// otpTemplate is the template for lang: its own, else the Arabic.
+func (r ResalaCustomerOTPSender) otpTemplate(lang string) string {
+	if template := strings.TrimSpace(r.Templates[lang]); template != "" {
+		return template
+	}
+	return r.TemplateID
+}
+
+func (r ResalaCustomerOTPSender) SendCustomerOTPIn(ctx context.Context, phone, code, lang string) error {
 	values := []string{code, code}
 	if hash := strings.TrimSpace(r.AndroidAppHash); hash != "" {
 		values = append(values, hash)
 	}
-	result, err := r.Client.SendTemplate(ctx, r.TemplateID, []resala.Record{{Phone: phone, Values: values}}, r.Test)
+	result, err := r.Client.SendTemplate(ctx, r.otpTemplate(lang), []resala.Record{{Phone: phone, Values: values}}, r.Test)
 	if err != nil {
 		return err
 	}
@@ -241,6 +272,10 @@ func (s HTTPServer) handleCustomerRoutes(w http.ResponseWriter, r *http.Request)
 		s.routeCustomerESIM(w, r, store, path)
 	case path == "/v1/customers/catalog" && r.Method == http.MethodGet:
 		s.handleCustomerCatalog(w, r)
+	case path == "/v2/customers/catalog" && r.Method == http.MethodGet:
+		s.handleCustomerCatalogV2(w, r)
+	case path == "/v2/customers/catalog/strings" && r.Method == http.MethodGet:
+		s.handleCustomerCatalogStrings(w, r)
 	case strings.HasPrefix(path, "/v1/customers/images/") && r.Method == http.MethodGet:
 		s.handleCustomerImage(w, r, strings.TrimPrefix(path, "/v1/customers/images/"))
 	case path == "/v1/customers/payment-methods" && r.Method == http.MethodGet:
@@ -481,7 +516,7 @@ func (s HTTPServer) handleCustomerOTP(w http.ResponseWriter, r *http.Request, st
 		return
 	}
 	if !review && !s.Customers.TestMode {
-		if err := s.Customers.Sender.SendCustomerOTP(r.Context(), phone, code); err != nil {
+		if err := s.sendCustomerOTP(r, phone, code); err != nil {
 			// Nothing reached the phone (or we cannot tell): give the send
 			// back so the customer may ask again at once.
 			if cancelErr := store.CancelCustomerOTP(r.Context(), phone, codeHash); cancelErr != nil {
@@ -657,6 +692,7 @@ func (s HTTPServer) withCustomer(
 		s.customerInternalError(w, "customer authentication failed", err)
 		return
 	}
+	s.rememberCustomerLanguage(r.Context(), store, &session, customerLanguageHeader(r))
 	next(customer, session)
 }
 

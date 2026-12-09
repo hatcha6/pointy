@@ -3,7 +3,6 @@ package relay
 import (
 	"context"
 	"errors"
-	"strconv"
 	"strings"
 
 	"pointy/relay/internal/cardsweb"
@@ -50,6 +49,15 @@ func (s HTTPServer) PreviewCatalog(ctx context.Context) (cardsweb.PreviewCatalog
 	for _, country := range catalog.Countries {
 		out.Countries[country.Code] = country.Name
 	}
+	// The shelf's words in English and French, for the site's ?lang= pages.
+	if words, err := s.shelfWordsNow(ctx, store); err == nil {
+		out.Words = map[string]map[string]string{}
+		for _, lang := range control.CustomerLanguages[1:] {
+			out.Words[lang] = words.pack(lang).Strings
+		}
+	} else {
+		s.logger().Warn("card link previews: translations unreadable; the site stays Arabic", "error", err)
+	}
 	s.previewESIMs(ctx, &out)
 	return out, nil
 }
@@ -86,18 +94,19 @@ func (s HTTPServer) previewESIMs(ctx context.Context, out *cardsweb.PreviewCatal
 	for _, destination := range catalog.Destinations {
 		row := cardsweb.PreviewESIM{
 			Name: destination.Name, Kind: destination.Kind, Country: destination.Country,
-			Countries: len(destination.Countries),
+			Countries: len(destination.Countries), Names: map[string]string{},
+		}
+		for _, lang := range control.CustomerLanguages[1:] {
+			row.Names[lang] = esimDestinationName(destination, lang)
 		}
 		for _, plan := range destination.Plans {
 			offer, ok := pricing.offer(destination.Key, plan)
 			if !ok {
 				continue
 			}
-			if offer.Promo != nil && row.PromoBadge == "" {
-				row.PromoBadge = offer.Promo.Badge
-				if row.PromoBadge == "" {
-					row.PromoBadge = "خصم " + strconv.Itoa(offer.Promo.Percent) + "%"
-				}
+			if offer.Promo != nil && row.PromoBadge == "" && row.PromoPercent == 0 {
+				// The operator's words, else the site words the percentage.
+				row.PromoBadge, row.PromoPercent = offer.Promo.Badge, offer.Promo.Percent
 			}
 			row.Plans = append(row.Plans, cardsweb.PreviewESIMPlan{
 				ID: plan.ID, Data: plan.Data, Days: plan.Days, Unlimited: plan.Unlimited,

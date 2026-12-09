@@ -122,6 +122,12 @@ func (c *Client) SendTopic(ctx context.Context, topic string, m Message) error {
 	return c.send(ctx, map[string]any{"topic": topic}, m)
 }
 
+// SendCondition sends m to every phone whose topics meet condition, as
+// Firebase writes one ("'all' in topics && 'lang-en' in topics").
+func (c *Client) SendCondition(ctx context.Context, condition string, m Message) error {
+	return c.send(ctx, map[string]any{"condition": condition}, m)
+}
+
 // SendToken sends m to one device; ErrUnregistered when the token is dead.
 func (c *Client) SendToken(ctx context.Context, token string, m Message) error {
 	return c.send(ctx, map[string]any{"token": token}, m)

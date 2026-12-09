@@ -40,13 +40,28 @@ func (h *Handler) serveSitemap(w http.ResponseWriter, r *http.Request) {
 	}
 	var out strings.Builder
 	out.WriteString(xml.Header)
-	out.WriteString(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">` + "\n")
-	add := func(path, picture string) {
-		out.WriteString("<url><loc>" + xmlText(h.origin+path) + "</loc>")
+	out.WriteString(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:xhtml="http://www.w3.org/1999/xhtml">` + "\n")
+	// Each page in each language, every copy naming the others (lang.go).
+	alternates := func(path string) string {
+		var links strings.Builder
+		for _, lang := range siteLanguages {
+			links.WriteString(`<xhtml:link rel="alternate" hreflang="` + lang + `" href="` + xmlText(h.origin+in(path, lang)) + `"/>`)
+		}
+		links.WriteString(`<xhtml:link rel="alternate" hreflang="x-default" href="` + xmlText(h.origin+path) + `"/>`)
+		return links.String()
+	}
+	addOne := func(path, picture, links string) {
+		out.WriteString("<url><loc>" + xmlText(h.origin+path) + "</loc>" + links)
 		if picture != "" {
 			out.WriteString("<image:image><image:loc>" + xmlText(h.origin+"/"+picture) + "</image:loc></image:image>")
 		}
 		out.WriteString("</url>\n")
+	}
+	add := func(path, picture string) {
+		links := alternates(path)
+		for _, lang := range siteLanguages {
+			addOne(in(path, lang), picture, links)
+		}
 	}
 	add("/", "")
 	for _, key := range p.categories() {
@@ -74,8 +89,10 @@ func (h *Handler) serveSitemap(w http.ResponseWriter, r *http.Request) {
 			add(esimPath(key), p.h.previews.esimPicture(p.shelf.ESIMs[key].Country))
 		}
 	}
-	for _, name := range []string{"about", "privacy", "terms"} {
-		add("/"+name, "")
+	add("/about", "")
+	// The legal texts are the app's own, which it has in Arabic only.
+	for _, name := range []string{"privacy", "terms"} {
+		addOne("/"+name, "", "")
 	}
 	out.WriteString("</urlset>\n")
 

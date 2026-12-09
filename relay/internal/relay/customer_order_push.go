@@ -36,8 +36,7 @@ func (s HTTPServer) tellCustomerOrderEnded(ctx context.Context, order control.Cu
 	if !ok {
 		return
 	}
-	message, ok := customerOrderMessage(order, toAccount)
-	if !ok {
+	if _, ok := customerOrderMessage(order, toAccount); !ok {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), customerOrderPushBudget)
@@ -48,7 +47,11 @@ func (s HTTPServer) tellCustomerOrderEnded(ctx context.Context, order control.Cu
 		return
 	}
 	var record control.CustomerNotification
-	s.pushToDevices(ctx, store, sessions, message, &record)
+	texts := func(lang string) fcm.Message {
+		message, _ := customerOrderMessageIn(lang, order, s.orderNamesIn(ctx, lang).name(order), toAccount)
+		return message
+	}
+	s.pushToDevices(ctx, store, sessions, texts, &record, pushOrderEnded)
 	if record.Devices > 0 {
 		s.logger().Info("told a customer their order ended", "order_id", order.ID, "status", order.Status,
 			"devices", record.Devices, "sent", record.Sent, "failed", record.Failed)
@@ -75,48 +78,65 @@ func endedWithinTheWait(order control.CustomerOrder, now time.Time) bool {
 // has no code to show. A top-up names the account as the customer knows it:
 // the player's account, Telegram, the Steam wallet, or a Steam gift.
 func customerOrderMessage(order control.CustomerOrder, toAccount bool) (fcm.Message, bool) {
+	return customerOrderMessageIn("ar", order, order.ItemName, toAccount)
+}
+
+// customerOrderMessageIn is customerOrderMessage in lang, the order called name.
+func customerOrderMessageIn(lang string, order control.CustomerOrder, name string, toAccount bool) (fcm.Message, bool) {
 	link := customerOrderLink(order.ID)
 	toAccount = toAccount || len(order.Account) > 0
 	kind := orderAccountKind(order.BrandKey)
+	say := func(title, body string) (fcm.Message, bool) {
+		return fcm.Message{Title: title, Body: body, Link: link, Order: order.ID}, true
+	}
 	switch order.Status {
 	case control.CustomerOrderDelivered:
 		if item, isESIM := parseESIMItem(order.ItemKey); isESIM {
 			if item.topUp() {
-				return fcm.Message{Title: "تمّ شحن شريحتك", Body: order.ItemName + " أُضيفت إلى شريحتك.", Link: customerESIMLink(item.ICCID), Order: order.ID}, true
+				return fcm.Message{
+					Title: inLanguage(lang, "تمّ شحن شريحتك", "Your eSIM is topped up", "Votre eSIM est rechargée"),
+					Body:  inLanguage(lang, name+" أُضيفت إلى شريحتك.", name+" was added to your eSIM.", name+" a été ajouté à votre eSIM."),
+					Link:  customerESIMLink(item.ICCID), Order: order.ID,
+				}, true
 			}
-			return fcm.Message{Title: "شريحتك جاهزة للتثبيت", Body: order.ItemName + ": اضغط لتثبيتها.", Link: link, Order: order.ID}, true
+			return say(inLanguage(lang, "شريحتك جاهزة للتثبيت", "Your eSIM is ready to install", "Votre eSIM est prête à installer"),
+				inLanguage(lang, name+": اضغط لتثبيتها.", name+": tap to install it.", name+" : touchez pour l’installer."))
 		}
 		if toAccount {
-			title, body := "تمّ الشحن", order.ItemName+" وصل إلى "+accountPlace(kind)+"."
 			switch kind {
 			case vouchers.TargetSteamInvite:
-				title, body = "أُرسلت الهدية", "اقبل طلب الصداقة في ستيم لتصلك "+order.ItemName+"."
+				return say(inLanguage(lang, "أُرسلت الهدية", "Gift sent", "Cadeau envoyé"),
+					inLanguage(lang, "اقبل طلب الصداقة في ستيم لتصلك "+name+".",
+						"Accept the friend request on Steam to receive "+name+".",
+						"Acceptez la demande d’ami sur Steam pour recevoir "+name+"."))
 			case vouchers.TargetSteam:
-				title, body = "أُضيف الرصيد", order.ItemName+" أُضيف إلى محفظة ستيم."
+				return say(inLanguage(lang, "أُضيف الرصيد", "Balance added", "Solde ajouté"),
+					inLanguage(lang, name+" أُضيف إلى محفظة ستيم.", name+" was added to your Steam wallet.", name+" a été ajouté à votre portefeuille Steam."))
 			}
-			return fcm.Message{Title: title, Body: body, Link: link, Order: order.ID}, true
+			return say(inLanguage(lang, "تمّ الشحن", "Top-up done", "Recharge effectuée"),
+				inLanguage(lang, name+" وصل إلى "+accountPlaceIn("ar", kind)+".",
+					name+" reached "+accountPlaceIn("en", kind)+".",
+					name+" est arrivé sur "+accountPlaceIn("fr", kind)+"."))
 		}
-		return fcm.Message{Title: "رمز بطاقتك جاهز", Body: order.ItemName + ": اضغط لعرض الرمز.", Link: link, Order: order.ID}, true
+		return say(inLanguage(lang, "رمز بطاقتك جاهز", "Your card code is ready", "Le code de votre carte est prêt"),
+			inLanguage(lang, name+": اضغط لعرض الرمز.", name+": tap to see the code.", name+" : touchez pour voir le code."))
 	case control.CustomerOrderRefunded:
 		if toAccount {
 			if kind == vouchers.TargetSteamInvite {
-				return fcm.Message{
-					Title: "تعذّر إرسال الهدية",
-					Body:  "لم نتمكن من إرسال " + order.ItemName + "، وأعدنا المبلغ إلى رصيدك.",
-					Link:  link, Order: order.ID,
-				}, true
+				return say(inLanguage(lang, "تعذّر إرسال الهدية", "The gift could not be sent", "Le cadeau n’a pas pu être envoyé"),
+					inLanguage(lang, "لم نتمكن من إرسال "+name+"، وأعدنا المبلغ إلى رصيدك.",
+						"We could not send "+name+", and the amount is back in your balance.",
+						"Nous n’avons pas pu envoyer "+name+" ; le montant a été remis sur votre solde."))
 			}
-			return fcm.Message{
-				Title: "تعذّر الشحن",
-				Body:  "لم يصل " + order.ItemName + " إلى " + accountPlace(kind) + "، وأعدنا المبلغ إلى رصيدك.",
-				Link:  link, Order: order.ID,
-			}, true
+			return say(inLanguage(lang, "تعذّر الشحن", "The top-up failed", "La recharge a échoué"),
+				inLanguage(lang, "لم يصل "+name+" إلى "+accountPlaceIn("ar", kind)+"، وأعدنا المبلغ إلى رصيدك.",
+					name+" did not reach "+accountPlaceIn("en", kind)+", and the amount is back in your balance.",
+					name+" n’est pas arrivé sur "+accountPlaceIn("fr", kind)+" ; le montant a été remis sur votre solde."))
 		}
-		return fcm.Message{
-			Title: "تعذّر تسليم بطاقتك",
-			Body:  "لم نتمكن من الحصول على " + order.ItemName + "، وأعدنا المبلغ إلى رصيدك.",
-			Link:  link, Order: order.ID,
-		}, true
+		return say(inLanguage(lang, "تعذّر تسليم بطاقتك", "Your card could not be delivered", "Votre carte n’a pas pu être livrée"),
+			inLanguage(lang, "لم نتمكن من الحصول على "+name+"، وأعدنا المبلغ إلى رصيدك.",
+				"We could not get "+name+", and the amount is back in your balance.",
+				"Nous n’avons pas pu obtenir "+name+" ; le montant a été remis sur votre solde."))
 	}
 	return fcm.Message{}, false
 }
@@ -138,14 +158,17 @@ func orderAccountKind(brandKey string) string {
 
 // accountPlace is where a top-up lands, as a sentence ends («إلى حساب
 // اللاعب»), in the app's own words: the customer may top up someone else.
-func accountPlace(kind string) string {
+func accountPlace(kind string) string { return accountPlaceIn("ar", kind) }
+
+// accountPlaceIn is accountPlace in lang.
+func accountPlaceIn(lang, kind string) string {
 	switch kind {
 	case vouchers.TargetTelegram:
-		return "حساب تيليجرام"
+		return inLanguage(lang, "حساب تيليجرام", "the Telegram account", "le compte Telegram")
 	case vouchers.TargetSteam:
-		return "محفظة ستيم"
+		return inLanguage(lang, "محفظة ستيم", "the Steam wallet", "le portefeuille Steam")
 	}
-	return "حساب اللاعب"
+	return inLanguage(lang, "حساب اللاعب", "the player’s account", "le compte du joueur")
 }
 
 // customerOrderLink opens one order in «كروتي».

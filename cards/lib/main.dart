@@ -8,6 +8,7 @@ import 'src/app.dart';
 import 'src/shared/esim_card_art.dart';
 import 'src/config.dart';
 import 'src/core/analytics/follow_customer.dart';
+import 'src/core/analytics/follow_language.dart';
 import 'src/core/push/follow_push_token.dart';
 import 'src/dependencies.dart';
 import 'src/features/splash/splash_overlay.dart';
@@ -33,10 +34,14 @@ Future<void> main() async {
   // off sends nothing, not even the app opening), beside the rest rather than
   // after all of it: its native setup was the launch's last wait.
   final (_, _, _, opening, _) = await (
-    dependencies.settings.load().then(
-      (_) =>
-          dependencies.analytics.start(share: dependencies.settings.shareUsage),
-    ),
+    dependencies.settings
+        .load()
+        .then((_) => _languageOfTheLink(dependencies))
+        .then(
+          (_) => dependencies.analytics.start(
+            share: dependencies.settings.shareUsage,
+          ),
+        ),
     dependencies.auth.restore(),
     dependencies.attribution.load(),
     _opening(),
@@ -47,6 +52,7 @@ Future<void> main() async {
   // A campaign code an earlier run could not hand over goes now.
   unawaited(dependencies.attribution.flush());
   followCustomer(dependencies);
+  followLanguage(dependencies);
   dependencies.frames.start();
   // Not waited on: a tapped notification's link waits in the inbox.
   unawaited(dependencies.push.start(dependencies.links));
@@ -55,6 +61,19 @@ Future<void> main() async {
     onResume: () => unawaited(dependencies.auth.restoreIfMissing()),
   );
   runApp(CardsApp(dependencies: dependencies, splash: opening));
+}
+
+/// A page of the site opened in English or French (cards.dftr.ly/…?lang=en,
+/// the address a search engine lists it under) opens the app in that
+/// language, as the visitor's own choice.
+void _languageOfTheLink(CardsDependencies dependencies) {
+  if (!kIsWeb) {
+    return;
+  }
+  final language = Uri.base.queryParameters['lang'];
+  if (language != null) {
+    dependencies.settings.setLanguage(language);
+  }
 }
 
 /// The opening to play, with its pictures decoded. None on the web: the

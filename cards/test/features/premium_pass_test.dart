@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:pointy_cards/dev/cards_fixtures.dart';
+import 'package:pointy_cards/dev/catalog_v2_fixture.dart';
 import 'package:pointy_cards/src/app.dart';
 import 'package:pointy_cards/src/core/arabic_search.dart';
 import 'package:pointy_cards/src/core/result.dart';
@@ -118,9 +119,12 @@ void main() {
       final catalog = CatalogRepository(
         api: apiOn(
           MockClient((request) async {
+            if (request.url.path != '/v2/customers/catalog') {
+              return json(catalogPackOf(fixtureCatalog, 'ar'));
+            }
             asked++;
             await gate.future;
-            return json(fixtureCatalog);
+            return json(catalogV2Of(fixtureCatalog));
           }),
         ),
         channel: 'apk',

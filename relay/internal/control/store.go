@@ -656,6 +656,7 @@ type fileStoreData struct {
 	VoucherStock                     map[string]VoucherStockCode               `json:"voucher_stock,omitempty"`
 	AlertSettings                    *AlertSettings                            `json:"alert_settings,omitempty"`
 	CustomerShelf                    *CustomerShelfSettings                    `json:"customer_shelf,omitempty"`
+	CatalogTranslations              map[string]CatalogTranslation             `json:"catalog_translations,omitempty"`
 	CustomerBundles                  map[string]CustomerBundle                 `json:"customer_bundles,omitempty"`
 	ESIMPromos                       *ESIMPromoSettings                        `json:"esim_promos,omitempty"`
 	CustomerESIMs                    map[string]CustomerESIM                   `json:"customer_esims,omitempty"`
@@ -668,6 +669,7 @@ type fileStoreData struct {
 	CustomerOrders                   *fileCustomerOrderData                    `json:"customer_orders,omitempty"`
 	CustomerOffers                   *fileCustomerOfferData                    `json:"customer_offers,omitempty"`
 	CustomerCampaigns                *fileCustomerCampaignData                 `json:"customer_campaigns,omitempty"`
+	CustomerEngagement               *fileCustomerEngagementData               `json:"customer_engagement,omitempty"`
 	WalletBank                       *fileWalletBankData                       `json:"wallet_bank,omitempty"`
 	FinanceEntries                   map[string]FinanceEntry                   `json:"finance_entries,omitempty"`
 	FinanceRecurring                 map[string]FinanceRecurring               `json:"finance_recurring,omitempty"`

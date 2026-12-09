@@ -215,17 +215,22 @@ func (s HTTPServer) tellCustomerReportResolved(ctx context.Context, store custom
 		s.logger().Warn("telling a customer about their report: sessions unreadable", "report_id", report.ID, "error", err)
 		return
 	}
-	body := "راجعنا بلاغك عن طلبك."
-	if report.Reply != "" {
-		body = report.Reply
-	}
 	var record control.CustomerNotification
-	s.pushToDevices(ctx, store, sessions, fcm.Message{
-		Title: "ردّنا على بلاغك",
-		Body:  body,
-		Link:  customerOrderLink(report.OrderID),
-		Order: report.OrderID,
-	}, &record)
+	texts := func(lang string) fcm.Message {
+		// The operator's reply goes as they wrote it: nobody translates it.
+		body := inLanguage(lang, "راجعنا بلاغك عن طلبك.", "We looked into your report about your order.",
+			"Nous avons examiné votre signalement concernant votre commande.")
+		if report.Reply != "" {
+			body = report.Reply
+		}
+		return fcm.Message{
+			Title: inLanguage(lang, "ردّنا على بلاغك", "We replied to your report", "Nous avons répondu à votre signalement"),
+			Body:  body,
+			Link:  customerOrderLink(report.OrderID),
+			Order: report.OrderID,
+		}
+	}
+	s.pushToDevices(ctx, store, sessions, texts, &record, pushReportReplied)
 }
 
 // forgetCustomerReports removes a deleted customer's reports.

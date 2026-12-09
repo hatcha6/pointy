@@ -309,13 +309,18 @@ func TestRobotsAndTheSitemap(t *testing.T) {
 			t.Fatalf("pubg's picture: %q", entry.Image)
 		}
 	}
-	want := []string{
+	// Each page in each language; the legal texts the app has in Arabic only.
+	want := []string{}
+	for _, path := range []string{
 		"/", "/category/telecom", "/category/gaming",
 		"/brand/libyana", "/brand/pubg", "/brand/sold_out",
 		"/brand/libyana?item=libyana-5lyd", "/brand/libyana?item=libyana-10lyd",
 		"/brand/pubg?item=pubg-tr-60", "/brand/pubg?item=pubg-us-325",
-		"/about", "/privacy", "/terms",
+		"/about",
+	} {
+		want = append(want, path, in(path, "en"), in(path, "fr"))
 	}
+	want = append(want, "/privacy", "/terms")
 	if strings.Join(locs, " ") != strings.Join(want, " ") {
 		t.Fatalf("sitemap lists\n%v\nwant\n%v", locs, want)
 	}
@@ -338,5 +343,53 @@ func TestMoney(t *testing.T) {
 	}
 	if got := money("3.00", "USD"); got != "3 USD" {
 		t.Fatal(got)
+	}
+}
+
+// TestPagesInEnglishAndFrench: ?lang= writes the page in that language, with
+// the catalog's translations and the alternates every copy names, and leaves
+// the Arabic address as it was.
+func TestPagesInEnglishAndFrench(t *testing.T) {
+	shelf := stocked()
+	shelf.catalog.Words = map[string]map[string]string{
+		"en": {"brand.name:libyana": "Libyana Mobile", "category.name:telecom": "Telecom"},
+		"fr": {"category.name:telecom": "Télécom"},
+	}
+	// The relay sends complete packs: French over English over Arabic.
+	shelf.catalog.Words["fr"]["brand.name:libyana"] = "Libyana Mobile"
+	h := seoHandler(t, shelf)
+	english := get(h, http.MethodGet, "cards.dftr.ly", "/brand/libyana?lang=en").Body.String()
+	for _, want := range []string{
+		`<html lang="en" dir="ltr">`,
+		`<link rel="canonical" href="https://cards.dftr.ly/brand/libyana?lang=en">`,
+		`<link rel="alternate" hreflang="ar" href="https://cards.dftr.ly/brand/libyana">`,
+		`<link rel="alternate" hreflang="fr" href="https://cards.dftr.ly/brand/libyana?lang=fr">`,
+		`<link rel="alternate" hreflang="x-default" href="https://cards.dftr.ly/brand/libyana">`,
+		`<meta property="og:locale" content="en_US">`,
+		"Libyana Mobile top-up cards in Libya",
+		" LYD",
+	} {
+		if !strings.Contains(english, want) {
+			t.Fatalf("the English page lacks %q:\n%s", want, english)
+		}
+	}
+	if strings.Contains(english, "د.ل") {
+		t.Fatalf("the English page writes dinars in Arabic")
+	}
+	french := get(h, http.MethodGet, "cards.dftr.ly", "/brand/libyana?lang=fr").Body.String()
+	// French falls back to the English the catalog has.
+	if !strings.Contains(french, "Cartes de recharge Libyana Mobile en Libye") {
+		t.Fatalf("the French page:\n%s", french)
+	}
+	arabic := get(h, http.MethodGet, "cards.dftr.ly", "/brand/libyana").Body.String()
+	if !strings.Contains(arabic, `<link rel="alternate" hreflang="en" href="https://cards.dftr.ly/brand/libyana?lang=en">`) ||
+		strings.Contains(arabic, `dir="ltr"`) {
+		t.Fatalf("the Arabic page:\n%s", arabic)
+	}
+	// A legal text the app has only in Arabic is listed only in Arabic.
+	privacy := get(h, http.MethodGet, "cards.dftr.ly", "/privacy?lang=en").Body.String()
+	if !strings.Contains(privacy, `<link rel="canonical" href="https://cards.dftr.ly/privacy">`) ||
+		strings.Contains(privacy, `rel="alternate" hreflang`) {
+		t.Fatalf("the English privacy page:\n%s", privacy)
 	}
 }

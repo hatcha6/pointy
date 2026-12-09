@@ -609,6 +609,27 @@
         "CARDS_RELAY_URL=http://127.0.0.1:8099"
       ],
       "port": 8090
+    },
+    {
+      "name": "relay-console-api-dev",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "CONSOLE_DEV_PORT=8091",
+        "CONSOLE_DEV_ORIGIN=http://localhost:5173",
+        "bash",
+        "relay/console-ui/scripts/dev-relay.sh"
+      ],
+      "port": 8091
+    },
+    {
+      "name": "relay-console-vite",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
+      "cwd": "relay/console-ui",
+      "port": 5173
     }
   ]
 }

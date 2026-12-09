@@ -318,6 +318,7 @@ address. `lib/src/features/links/cards_link.dart` lists every address:
 | `/brand/<key>` | a brand's page; `?item=<item key>` starts on one card |
 | `/my-cards`, `/account` | the other tabs |
 | `/privacy`, `/terms`, `/about` | the legal pages and about |
+| `/mail`, `/mail/<id>` | «بريد مؤقت», or one mail in it (an arrival's banner) |
 
 An unknown address, a brand no longer sold or a category that is not on the
 channel's shelf opens the shelf. Ad parameters (`utm_*`, …) are ignored. A link
@@ -372,6 +373,64 @@ Chrome, from 6.3 MB):
   and gzip copies beside each file. `relay/internal/cardsweb` sends them.
 - **No Flutter opening on the web**: the page's own splash covers the
   download, and the app shows itself the moment it can.
+
+## Temp mail («بريد مؤقت»)
+
+A throwaway mailbox for a site that wants an address, with the activation
+code lifted out of the mail and a copy button beside it
+(`src/features/temp_mail/`). Free, on the shelf under the eSIM banner.
+
+- **The phone talks to mail.tm itself** (`data/api/mail_tm_api.dart`), never
+  through the relay. mail.tm's terms forbid a paid wrapper and a proxy, and
+  ask for a visible link back: the box's page credits «mail.tm». Its API
+  answers browsers from its own site only (CORS), so the **web build has no
+  box**: `/mail` there offers the app. Never sell this: a paid box needs our
+  own mail domain (see the memory on temp-email resale).
+- **Few calls.** mail.tm allows 40 a minute per IP, and a Libyan mobile
+  network puts many phones behind one. A box costs two calls to make; the
+  inbox is read only when mail.tm's live feed (Mercure, server-sent events)
+  announces a mail, when the feed (re)connects (with back-off), and when the
+  app returns to the front. A mail's body is read once and kept. «مقروءة» is
+  kept on the phone, never sent back. A 429 is waited out once (1.2 s), then
+  shown as a soft amber «حاول بعد دقيقة».
+- **One box, one hour** (`MailBox.lifetime`). The address and its password
+  live in the keychain (`SecureTempMailVault`). At the hour the app deletes
+  the account at mail.tm; one whose hour ran out while the app was closed is
+  deleted at the next launch, and a delete that fails is retried until done.
+- **The code** (`core/otp.dart`): 4–8 digits (also `482 913`, `482-913`,
+  Arabic-Indic digits) or 5–8 capitals mixed with digits next to a code
+  word. Years, prices, times, phone numbers and anything inside an address
+  are passed over; the one nearest «رمز»/"code" wins, subject before body.
+  Shown, and copied with one tap, on the inbox row itself.
+- **The body** (`core/mail_text.dart`): HTML turned into text (no web view:
+  no sender scripts or trackers), with the confirmation link picked out as
+  «فتح رابط التفعيل»; unsubscribe, legal and social links are left out.
+- **Who sent it** (`sender_mark.dart`): marks the app already carries
+  (Instagram, Facebook, TikTok, WhatsApp, Steam, Xbox, EA, Rockstar) at
+  once; any other site's icon from Google's favicon service (the site name
+  only), kept a month; else the sender's initial.
+- **Notifications:** a mail that arrives while the customer is elsewhere in
+  the app drops in as the in-app banner, with «نسخ» when it carries a code
+  (`mail_arrival.dart`, `PushNotice.onAction`). Nothing is sent outside the
+  app: the feed is closed in the background (the phone suspends it
+  anyway), and a relay push would need the relay to hold the box and call
+  mail.tm for everyone from one IP, against both its terms and its limit.
+  What came meanwhile is there the moment the app returns.
+- **Analytics:** `temp_mail_*` events (opened by source, created, failed,
+  address copied, received with the sender's site and seconds after making,
+  message opened, code copied from row/message/notice, link opened, ended
+  by reason). Never the address, a subject or a code; session replay masks
+  them.
+- **Preview:** `make cards-temp-mail-preview` runs the real app on an
+  in-memory mail.tm (`dev/mail_tm_fixtures.dart`): `/?screen=walk` (make a
+  box; the code lands six seconds later), `/?screen=home-box|home-live|notice`
+  (the shelf's banner with a box, and with a code on it),
+  `/?screen=welcome|waiting|inbox|message|link|ended|busy|web` (always from
+  `/`: the debug web server cannot boot the app from a deeper path).
+  `&duo=1` stands in the iPhone Duo's side column (browser 466 x 678 closed,
+  951 x 669 open on its side). The banner's picture is
+  `assets/temp_mail/banner_still.png`; after changing its painter run
+  `RENDER_MAIL_BANNER=1 flutter test test/tool/mail_banner_still_test.dart`.
 
 ## Analytics and feature flags
 

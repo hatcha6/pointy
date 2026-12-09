@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../shared/esim_card_art.dart';
+import '../../shared/decode_width.dart';
 
 /// Where a flag sits around the globe, in globe radii from its centre: across
 /// (towards the text is positive), down, and the disc's own size.
@@ -75,7 +76,7 @@ class EsimBannerArt extends StatelessWidget {
               child: Image.asset(
                 esimBannerStillAsset,
                 // Decoded at the size it shows, not the file's.
-                cacheWidth: pixels,
+                cacheWidth: translucentDecodeWidth(pixels),
                 filterQuality: FilterQuality.medium,
                 gaplessPlayback: true,
                 excludeFromSemantics: true,

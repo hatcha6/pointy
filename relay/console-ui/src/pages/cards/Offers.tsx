@@ -1,12 +1,14 @@
+import { personaLabel } from "../../lib/personas";
 import { useMemo, useState } from "react";
-import { CalendarPlus, Copy, TicketPercent } from "lucide-react";
+import { CalendarPlus, Copy, Languages, TicketPercent } from "lucide-react";
 import { count, date, money } from "../../lib/format";
 import { Badge, Button, Card, Empty, Money, Notice } from "../../components/ui";
 import { DataTable, Stacked, type Column } from "../../components/DataTable";
 import { Unavailable } from "../../components/Unavailable";
 import { useAction } from "../../components/guarded";
 import { Dialog } from "../../components/dialog";
-import { draftOf, openOfferBuilder } from "./OfferBuilder";
+import { draftOf, offerLanguageFields, openOfferBuilder } from "./OfferBuilder";
+import { OtherLanguages, halfWritten, writtenTexts, type OtherLanguageTexts } from "../../components/cards/OtherLanguages";
 import { badgeText, offerKindInfo, scopeIsEverything } from "../../lib/offers";
 import { useRouter } from "../../lib/router";
 import { pct, segmentKeys, segmentLabel, useOffers, useSegments, type CustomerOffer, type OfferResult, type OfferUse } from "../../lib/segments";
@@ -70,6 +72,10 @@ export function Offers() {
   const segments = useSegments();
   const { navigate } = useRouter();
   const [stopping, setStopping] = useState<CustomerOffer | null>(null);
+  // An offer's words in the app's other languages, written after it was made
+  // (an offer from before the languages, or one made in a hurry).
+  const [wording, setWording] = useState<{ offer: CustomerOffer; texts: OtherLanguageTexts } | null>(null);
+  const words = useAction({ invalidate: [segmentKeys.all], success: "حُفظت الترجمة", passkey: true });
   const stop = useAction({ invalidate: [segmentKeys.all], success: "أُوقف العرض", passkey: true });
   const extend = useAction({ invalidate: [segmentKeys.all], success: "مُدّد العرض أسبوعاً", passkey: true });
   const rows = answer.data?.offers ?? [];
@@ -89,7 +95,7 @@ export function Offers() {
         cell: ({ offer }) => (
           <Stacked
             title={offer.name}
-            sub={`${offerTerms(offer)} · ${offer.audience === "everyone" ? "للجميع" : offer.segments.map(segmentLabel).join("، ")}`}
+            sub={`${offerTerms(offer)} · ${offer.audience === "everyone" ? "للجميع" : offerAudience(offer)}`}
           />
         ),
       },
@@ -176,6 +182,9 @@ export function Offers() {
         cell: ({ offer }) => (
           <span className="row" style={{ gap: 4, flexWrap: "wrap", justifyContent: "flex-end", maxWidth: 104 }}>
             <Button size="sm" variant="ghost" icon={<Copy />} title="نسخ: عرض جديد بنفس الشروط" aria-label="نسخ العرض" onClick={(e) => { e.stopPropagation(); openOfferBuilder(navigate, draftOf(offer)); }} />
+            {running(offer) && (
+              <Button size="sm" variant="ghost" icon={<Languages />} title="بلغات التطبيق الأخرى" aria-label="ترجمة العرض" onClick={(e) => { e.stopPropagation(); setWording({ offer, texts: offer.texts ?? {} }); }} />
+            )}
             {running(offer) && offer.ends_at && (
               <Button size="sm" variant="ghost" icon={<CalendarPlus />} title="تمديد أسبوعاً" aria-label="تمديد العرض أسبوعاً" loading={extend.busy} onClick={(e) => { e.stopPropagation(); void extendWeek(offer); }} />
             )}
@@ -226,6 +235,49 @@ export function Offers() {
       </div>
 
       <Dialog
+        open={wording !== null}
+        onClose={() => setWording(null)}
+        busy={words.busy}
+        dirty={JSON.stringify(writtenTexts(wording?.texts) ?? {}) !== JSON.stringify(writtenTexts(wording?.offer.texts) ?? {})}
+        icon={<Languages />}
+        title={`«${wording?.offer.name ?? ""}» بلغات التطبيق الأخرى`}
+        subtitle={wording?.offer.title}
+        footer={
+          <>
+            <Button
+              variant="primary"
+              size="lg"
+              loading={words.busy}
+              disabled={!wording || !!halfWritten(wording.texts, offerLanguageFields(!!wording.offer.notice?.title))}
+              onClick={async () => {
+                if (!wording) return;
+                const done = await words.run("PATCH", `/v1/customers/admin/offers/${encodeURIComponent(wording.offer.id)}`, {
+                  texts: writtenTexts(wording.texts) ?? {},
+                });
+                if (done) setWording(null);
+              }}
+            >
+              حفظ
+            </Button>
+            <Button size="lg" onClick={() => setWording(null)} disabled={words.busy}>
+              تراجع
+            </Button>
+          </>
+        }
+      >
+        {wording && (
+          <OtherLanguages
+            open
+            texts={wording.texts}
+            onChange={(texts) => setWording({ ...wording, texts })}
+            fields={offerLanguageFields(!!wording.offer.notice?.title)}
+            hint="ما يراه من يستخدم التطبيق بالإنجليزية أو الفرنسية. ما يُترك فارغاً يظهر بالعربية. الإشعار الذي أُرسل لا يُرسل من جديد."
+          />
+        )}
+        {words.error && <p className="error-text">{words.error}</p>}
+      </Dialog>
+
+      <Dialog
         open={stopping !== null}
         onClose={() => setStopping(null)}
         busy={stop.busy}
@@ -256,4 +308,14 @@ export function Offers() {
       </Dialog>
     </>
   );
+}
+
+/** Who a segments offer was made for: its segments and personas, and whom it spared. */
+function offerAudience(offer: CustomerOffer): string {
+  const parts = [
+    offer.segments.map(segmentLabel).join("، "),
+    (offer.personas ?? []).map(personaLabel).join(" أو "),
+  ].filter(Boolean);
+  const spared = offer.spared ? ` (استُبعد ${count(offer.spared)}: ${(offer.spare ?? []).map(personaLabel).join("، ")})` : "";
+  return parts.join(" · ") + spared;
 }

@@ -1,0 +1,25 @@
+{
+  "pkg": "daftar-admin-console",
+  "globalName": "DaftarConsole",
+  "shape": "package",
+  "entry": ".design-sync/console-lib/index.ts",
+  "srcDir": "../../relay/console-ui/src/components",
+  "tsconfig": "tsconfig.json",
+  "provider": {
+    "component": "ConsoleProvider"
+  },
+  "componentSrcMap": {
+    "RouterProvider": null,
+    "ToastProvider": null,
+    "ApiError": null
+  },
+  "overrides": {
+    "Dialog": {
+      "cardMode": "single",
+      "viewport": "1000x620"
+    },
+    "DataTable": {
+      "cardMode": "column"
+    }
+  }
+}

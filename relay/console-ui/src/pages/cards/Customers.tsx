@@ -8,6 +8,8 @@ import { Badge, Button, Card, Empty, Money, Segmented, Skeleton, TimeAgo } from 
 import { DataTable, Stacked, type Column } from "../../components/DataTable";
 import { Unavailable } from "../../components/Unavailable";
 import { Phone } from "../../components/cards/Phone";
+import { PersonaBadges } from "../../components/cards/PersonaBadges";
+import { personaInfo, personaLabel, personaOrder } from "../../lib/personas";
 
 const PAGE = 50;
 
@@ -24,10 +26,11 @@ export function Customers() {
   const [segment, setSegment] = useSearchParam("segment");
   const [pageParam, setPage] = useSearchParam("page");
   const [rfm] = useSearchParam("rfm");
+  const [persona] = useSearchParam("persona");
   const setSearch = useSetSearch();
   const page = Math.max(0, Number(pageParam) || 0);
   const summary = useCardSummary();
-  const customers = useCardCustomers({ q: query.trim(), segment, rfm, limit: String(PAGE), offset: String(page * PAGE) });
+  const customers = useCardCustomers({ q: query.trim(), segment, rfm, persona, limit: String(PAGE), offset: String(page * PAGE) });
   const stats = summary.data?.stats;
   const total = customers.data?.total ?? 0;
 
@@ -52,6 +55,12 @@ export function Customers() {
       header: "الشريحة",
       cell: (c) =>
         c.rfm && c.rfm in segmentInfo ? <Badge tone={segmentInfo[c.rfm as SegmentKey].tone}>{segmentLabel(c.rfm)}</Badge> : <span className="muted">—</span>,
+    },
+    {
+      key: "personas",
+      header: "السلوك",
+      wideOnly: true,
+      cell: (c) => <PersonaBadges personas={c.personas} max={2} />,
     },
     {
       key: "orders",
@@ -143,6 +152,19 @@ export function Customers() {
             {segmentOrder.map((key) => (
               <option key={key} value={key}>
                 {segmentInfo[key].label}
+              </option>
+            ))}
+          </select>
+          <select
+            className="select toolbar-select"
+            aria-label="السلوك"
+            value={persona.includes(",") ? "" : persona}
+            onChange={(e) => setSearch({ persona: e.target.value, page: "" })}
+          >
+            <option value="">{persona.includes(",") ? persona.split(",").map(personaLabel).join(" أو ") : "كل السلوكيات"}</option>
+            {personaOrder.map((key) => (
+              <option key={key} value={key}>
+                {personaInfo[key].label}
               </option>
             ))}
           </select>

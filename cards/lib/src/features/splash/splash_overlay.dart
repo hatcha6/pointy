@@ -10,6 +10,7 @@ import '../../../l10n/generated/app_localizations.dart';
 import 'logo_geometry.dart';
 import 'logo_morph_painter.dart';
 import 'splash_handoff.dart';
+import '../../shared/decode_width.dart';
 
 /// The tile's size: the native splash draws the same tile at the same size
 /// in the same place (`tool/render_splash_test.dart`), so the hand-over from
@@ -38,8 +39,8 @@ class SplashArt {
         final data = await rootBundle.load(asset);
         final codec = await ui.instantiateImageCodec(
           data.buffer.asUint8List(),
-          targetWidth: pixels,
-          targetHeight: pixels,
+          targetWidth: translucentDecodeWidth(pixels),
+          targetHeight: translucentDecodeWidth(pixels),
         );
         return (await codec.getNextFrame()).image;
       } catch (_) {

@@ -80,6 +80,7 @@ import '../src/features/topup/topup_order_page.dart';
 import '../src/dependencies.dart';
 import '../src/shared/cards_scope.dart';
 import 'cards_fixtures.dart';
+import 'duo_column.dart';
 import '../src/core/esim/esim_device.dart';
 import '../src/core/money.dart';
 import '../src/data/models/esim.dart';
@@ -291,7 +292,7 @@ Future<void> main() async {
     });
   }
   runApp(
-    _DuoColumn(
+    DuoColumn(
       on: query['duo'] != null,
       child: CardsApp(
         dependencies: dependencies,
@@ -1339,30 +1340,6 @@ class _PhoneFrame extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// `&duo=1`: the system column the iPhone Duo keeps down its right edge
-/// (closed, and open on its side), for a browser sized as that screen:
-/// 466 x 678 closed, 951 x 669 open on its side. The real column is the
-/// system's: confirm on the simulator.
-class _DuoColumn extends StatelessWidget {
-  const _DuoColumn({required this.on, required this.child});
-
-  final bool on;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!on) {
-      return child;
-    }
-    const column = EdgeInsets.only(right: 88);
-    final view = MediaQueryData.fromView(View.of(context));
-    return MediaQuery(
-      data: view.copyWith(padding: column, viewPadding: column),
-      child: child,
     );
   }
 }

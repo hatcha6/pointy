@@ -156,13 +156,16 @@ type esimCatalog struct {
 }
 
 type esimDestination struct {
-	Key       string        `json:"key"`
-	Kind      string        `json:"kind"`
-	Country   string        `json:"country,omitempty"`
-	Name      string        `json:"name"`
-	Image     string        `json:"image,omitempty"`
-	Countries []esimCountry `json:"countries,omitempty"`
-	Plans     []esimPlan    `json:"plans"`
+	Key     string `json:"key"`
+	Kind    string `json:"kind"`
+	Country string `json:"country,omitempty"`
+	Name    string `json:"name"`
+	// Names is a region's name in the app's other languages, as its supplier
+	// writes it ("en", "fr"); a country is named by CLDR (esimPlaceName).
+	Names     map[string]string `json:"names,omitempty"`
+	Image     string            `json:"image,omitempty"`
+	Countries []esimCountry     `json:"countries,omitempty"`
+	Plans     []esimPlan        `json:"plans"`
 }
 
 type esimCountry struct {
@@ -200,6 +203,32 @@ type esimPlan struct {
 	// TopUpGraceDays: after the plan ends, how long a top-up can still revive it.
 	TopUpGraceDays int    `json:"topup_grace_days,omitempty"`
 	OtherInfo      string `json:"other_info,omitempty"`
+	// Words is the plan's supplier-written notes in the app's other
+	// languages, as the supplier itself writes them (Airalo answers in each).
+	Words map[string]esimPlanWords `json:"words,omitempty"`
+}
+
+// esimPlanWords is what a supplier writes about a plan, in one language.
+type esimPlanWords struct {
+	Operator  string `json:"operator,omitempty"`
+	OtherInfo string `json:"other_info,omitempty"`
+}
+
+// in is the plan's operator and notes in lang: the supplier's own words in
+// that language (French falling back to English), else the ones it was read
+// in.
+func (plan esimPlan) in(lang string) (operator, otherInfo string) {
+	operator, otherInfo = plan.Operator, plan.OtherInfo
+	for _, each := range map[string][]string{"en": {"en"}, "fr": {"en", "fr"}}[lang] {
+		words := plan.Words[each]
+		if words.Operator != "" {
+			operator = words.Operator
+		}
+		if words.OtherInfo != "" {
+			otherInfo = words.OtherInfo
+		}
+	}
+	return operator, otherInfo
 }
 
 func (c *esimCatalog) find(packageID string) (esimDestination, esimPlan, bool) {
@@ -412,6 +441,7 @@ func (s HTTPServer) syncESIMCatalog(ctx context.Context, store control.CustomerE
 		pricing, destinations, err := s.ESIM.Client.Packages(ctx, "ar")
 		if err == nil {
 			first = shapeESIMCatalog(pricing, destinations)
+			s.nameAiraloRegions(ctx, &first, previous)
 		}
 		if err != nil || len(first.Destinations) == 0 {
 			s.logger().Error("Airalo's catalog could not be read; keeping its stored plans", "error", err)
@@ -450,6 +480,87 @@ func (s HTTPServer) syncESIMCatalog(ctx context.Context, store control.CustomerE
 	}
 	s.logger().Info("eSIM catalog synced", "destinations", len(catalog.Destinations))
 	return nil
+}
+
+// nameAiraloRegions gives each region of catalog its name in the app's
+// other languages, as Airalo writes them. A language Airalo does not answer
+// keeps the names the stored catalog had; a country needs none (CLDR names it).
+func (s HTTPServer) nameAiraloRegions(ctx context.Context, catalog *esimCatalog, previous *esimCatalog) {
+	for _, lang := range control.CustomerLanguages[1:] {
+		titles := map[string]string{}
+		// Each plan's operator and notes as Airalo writes them in lang.
+		planWords := map[string]esimPlanWords{}
+		_, destinations, err := s.ESIM.Client.Packages(ctx, lang)
+		if err != nil {
+			s.logger().Warn("Airalo's region names could not be read", "lang", lang, "error", err)
+		}
+		for _, source := range destinations {
+			if strings.TrimSpace(source.CountryCode) == "" && strings.TrimSpace(source.Title) != "" {
+				titles[strings.TrimSpace(source.Slug)] = strings.TrimSpace(source.Title)
+			}
+			for _, operator := range source.Operators {
+				for _, pkg := range operator.Packages {
+					planWords[pkg.ID] = esimPlanWords{
+						Operator: strings.TrimSpace(operator.Title), OtherInfo: strings.TrimSpace(operator.OtherInfo),
+					}
+				}
+			}
+		}
+		if previous != nil && len(planWords) == 0 {
+			// Airalo did not answer in lang this time: keep what it said last
+			// (stored as what differs, so laid over today's words as such).
+			for _, destination := range previous.Destinations {
+				for _, plan := range destination.Plans {
+					if words, ok := plan.Words[lang]; ok {
+						planWords[plan.ID] = words
+					}
+				}
+			}
+		}
+		for i := range catalog.Destinations {
+			for j := range catalog.Destinations[i].Plans {
+				plan := &catalog.Destinations[i].Plans[j]
+				words, ok := planWords[plan.ID]
+				// Airalo's plans only: eSIM Access writes in English anyway.
+				if !ok || plan.Supplier != "" {
+					continue
+				}
+				// Only what differs from the words it was read in.
+				if words.Operator == plan.Operator {
+					words.Operator = ""
+				}
+				if words.OtherInfo == plan.OtherInfo {
+					words.OtherInfo = ""
+				}
+				if words == (esimPlanWords{}) {
+					continue
+				}
+				if plan.Words == nil {
+					plan.Words = map[string]esimPlanWords{}
+				}
+				plan.Words[lang] = words
+			}
+		}
+		for i := range catalog.Destinations {
+			destination := &catalog.Destinations[i]
+			if destination.Country != "" {
+				continue
+			}
+			title := titles[destination.Key]
+			if title == "" && previous != nil {
+				if known, ok := previous.destination(destination.Key); ok {
+					title = known.Names[lang]
+				}
+			}
+			if title == "" || title == destination.Name {
+				continue
+			}
+			if destination.Names == nil {
+				destination.Names = map[string]string{}
+			}
+			destination.Names[lang] = title
+		}
+	}
 }
 
 // esimCatalogFromItsSuppliers says the stored catalog was built from the
@@ -691,6 +802,7 @@ func (s HTTPServer) esimNotModified(w http.ResponseWriter, r *http.Request, pric
 	etag := `"` + hex.EncodeToString(digest[:10]) + `"`
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Add("Vary", "Accept-Language")
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return true
@@ -707,7 +819,8 @@ func (s HTTPServer) handleESIMDestinations(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusOK, map[string]any{"available": false, "destinations": []any{}})
 		return
 	}
-	if s.esimNotModified(w, r, pricing, "shelf") {
+	lang := customerLanguage(r)
+	if s.esimNotModified(w, r, pricing, "shelf|"+lang) {
 		return
 	}
 	rows := make([]map[string]any, 0, len(catalog.Destinations))
@@ -738,7 +851,7 @@ func (s HTTPServer) handleESIMDestinations(w http.ResponseWriter, r *http.Reques
 		}
 		row := map[string]any{
 			"key": destination.Key, "kind": destination.Kind, "country": destination.Country,
-			"name": destination.Name, "image": destination.Image, "plans": len(destination.Plans),
+			"name": esimDestinationName(destination, lang), "image": destination.Image, "plans": len(destination.Plans),
 			"countries": len(destination.Countries),
 			"plan_list": list,
 		}
@@ -747,7 +860,7 @@ func (s HTTPServer) handleESIMDestinations(w http.ResponseWriter, r *http.Reques
 		if destination.Kind != esimKindLocal {
 			covers := make([]string, 0, len(destination.Countries))
 			for _, country := range destination.Countries {
-				covers = append(covers, country.Name)
+				covers = append(covers, esimPlaceName(lang, country.Name, country.Code, nil))
 			}
 			row["covers"] = covers
 		}
@@ -815,7 +928,8 @@ func (s HTTPServer) handleESIMDestination(w http.ResponseWriter, r *http.Request
 		writeCustomerError(w, http.StatusNotFound, "unknown_destination", "no such destination", nil)
 		return
 	}
-	if s.esimNotModified(w, r, pricing, "destination:"+destination.Key) {
+	lang := customerLanguage(r)
+	if s.esimNotModified(w, r, pricing, "destination:"+destination.Key+"|"+lang) {
 		return
 	}
 	plans := make([]map[string]any, 0, len(destination.Plans))
@@ -824,15 +938,16 @@ func (s HTTPServer) handleESIMDestination(w http.ResponseWriter, r *http.Request
 		if !ok {
 			continue
 		}
+		operator, otherInfo := plan.in(lang)
 		row := map[string]any{
 			"item": esimItemPrefix + plan.ID, "id": plan.ID, "title": plan.Title, "data": plan.Data,
 			"amount_mb": plan.AmountMB, "days": plan.Days, "unlimited": plan.Unlimited,
 			"voice": plan.Voice, "text": plan.Text, "info": plan.Info,
-			"operator": plan.Operator, "plan_type": plan.PlanType, "rechargeable": plan.Rechargeable,
+			"operator": operator, "plan_type": plan.PlanType, "rechargeable": plan.Rechargeable,
 			"activation_policy":   plan.ActivationPolicy,
 			"install_window_days": plan.InstallWindowDays,
 			"topup_grace_days":    plan.TopUpGraceDays,
-			"other_info":          plan.OtherInfo,
+			"other_info":          otherInfo,
 		}
 		offer.fields(row, "price")
 		row["available"] = pricing.affordable(plan)
@@ -840,8 +955,8 @@ func (s HTTPServer) handleESIMDestination(w http.ResponseWriter, r *http.Request
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"key": destination.Key, "kind": destination.Kind, "country": destination.Country,
-		"name": destination.Name, "image": destination.Image, "countries": destination.Countries,
-		"plans": plans,
+		"name": esimDestinationName(destination, lang), "image": destination.Image,
+		"countries": esimCountriesNamedIn(lang, destination.Countries), "plans": plans,
 	})
 }
 

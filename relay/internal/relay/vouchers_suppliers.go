@@ -192,7 +192,14 @@ func (c VoucherConfig) rankSuppliersFor(located vouchers.Located, offers voucher
 			ranking.Evaluations = append(ranking.Evaluations, evaluation)
 			continue
 		}
-		ranking.Evaluations = append(ranking.Evaluations, c.evaluateSupplier(index, ref, located.PriceFollowsCost, offers, settings, quantity))
+		evaluation := c.evaluateSupplier(index, ref, located.PriceFollowsCost, offers, settings, quantity)
+		if limit := supplierMaxQuantity(located, ref); limit > 0 && quantity > limit {
+			// Whatever its stock and balance: the supplier refuses the whole
+			// order, after the customer has paid (2026-12-09: Xbox Turkey, max 1).
+			evaluation.Candidate, evaluation.Attention = false, false
+			evaluation.Reason = fmt.Sprintf("%s sells at most %d of this card in one order, not %d", ref.Supplier, limit, quantity)
+		}
+		ranking.Evaluations = append(ranking.Evaluations, evaluation)
 	}
 	if stock == nil && offers.stock[located.Item.Key] > 0 {
 		evaluation := stockEvaluation(located.Item.Key, offers)
@@ -249,6 +256,28 @@ func (c VoucherConfig) rankSuppliersFor(located vouchers.Located, offers voucher
 	c.skipPaused(&ranking, offers.at())
 	return ranking
 }
+
+// supplierMaxQuantity is the most cards of an item one order at ref's supplier
+// may ask for (0: no limit): the catalog's own max_quantity, and BN Plus's rule
+// that a foreign gift card (anything not in dinars: iTunes, Netflix, Xbox, …)
+// is sold one per order (2026-12-09, the owner). International airtime
+// (Vodafone Egypt and the like) is not a gift card: BN Plus sold several of
+// those in one order.
+func supplierMaxQuantity(located vouchers.Located, ref vouchers.Ref) int {
+	limit := ref.MaxQuantity
+	if ref.Supplier != vouchers.SupplierBNPlus || located.Brand.Category == bnplusMultiCardCategory {
+		return limit
+	}
+	currency := strings.ToUpper(strings.TrimSpace(located.Item.FaceCurrency))
+	if currency != "" && currency != "LYD" && (limit == 0 || limit > 1) {
+		return 1
+	}
+	return limit
+}
+
+// bnplusMultiCardCategory is the one foreign-currency category BN Plus sells
+// several of in one order.
+const bnplusMultiCardCategory = "intl_topup"
 
 // skipPaused leaves out the candidates whose supplier the breaker has open,
 // provided another candidate remains: a supplier that failed a moment ago is

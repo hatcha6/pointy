@@ -24,6 +24,8 @@ export type CardCustomer = {
   last_seen_at?: string;
   /** Their segment (lib/segments.ts); none for a blocked or deleted account. */
   rfm?: string;
+  /** Their behavioral personas (lib/personas.ts). */
+  personas?: string[];
 };
 
 export type CardCustomerStats = {
@@ -120,6 +122,9 @@ export type CardNotification = {
   failed: number;
   error?: string;
   created_at: string;
+  /** Customers it waits for, each at their own hour; those the weekly cap left out. */
+  scheduled?: number;
+  capped?: number;
 };
 
 /** Where one customer came from: the campaign that brought them, their answer. */
@@ -140,6 +145,11 @@ export type CardCustomerDetail = {
   notifications: CardNotification[];
   /** Their segment, and the rhythm it was read from; null for none. */
   segment?: { key: string; orders: number; recent_orders: number; revenue: string; cycle_days: number; due_ratio: number; high_value: boolean } | null;
+  /** How they buy (lib/personas.ts), and the brands to put in front of them; null on an older relay. */
+  traits?: import("./personas").CustomerTraits | null;
+  for_you?: import("./personas").ForYouPick[] | null;
+  /** What they were pushed in 30 days, and the week's marketing against the cap. */
+  pushes?: import("./engagement").CustomerPushes | null;
 };
 
 const BASE = "/v1/customers/admin";
@@ -148,6 +158,7 @@ export const cardKeys = {
   all: ["cards"],
   summary: ["cards", "summary"],
   shelf: ["cards", "shelf"],
+  translations: ["cards", "translations"],
   bundles: ["cards", "bundles"],
   customers: (filter: Record<string, string>) => ["cards", "customers", filter],
   customer: (id: string) => ["cards", "customer", id],
@@ -203,6 +214,44 @@ export type CardMobileGiftCards = "hidden" | "web_only" | "sell";
 
 /** `ios_gift_cards` keeps its name from when only the iPhone followed it. */
 export type CardShelf = { ios_gift_cards: CardMobileGiftCards; actor?: string; updated_at?: string };
+
+/** One Arabic string of the app's catalog (GET /v1/customers/admin/translations). */
+export type CatalogSource = {
+  id: string;
+  kind: "category" | "country" | "brand" | "target" | "item" | "bundle";
+  field: string;
+  context?: string;
+  arabic: string;
+  hash: string;
+  /** What the relay serves when nobody translated it (country names, face values). */
+  defaults?: Record<string, string>;
+};
+
+export type CatalogTranslation = {
+  id: string;
+  lang: string;
+  text: string;
+  source_hash: string;
+  actor?: string;
+  updated_at: string;
+  /** Written from Arabic that has since changed: the app shows the Arabic until it is written again. */
+  stale: boolean;
+  orphan?: boolean;
+};
+
+export type CatalogTranslations = {
+  languages: string[];
+  sources: CatalogSource[];
+  translations: CatalogTranslation[];
+  editable: boolean;
+};
+
+export function useCatalogTranslations() {
+  return useQuery({
+    queryKey: cardKeys.translations,
+    queryFn: () => api.get<CatalogTranslations>(`${BASE}/translations`),
+  });
+}
 
 export function useCardShelf() {
   return useQuery({

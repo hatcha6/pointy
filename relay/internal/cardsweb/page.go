@@ -26,6 +26,7 @@ var (
 	titleTag       = regexp.MustCompile(`(?s)<title>.*?</title>`)
 	descriptionTag = regexp.MustCompile(`<meta name="description"[^>]*>\s*`)
 	bodyTag        = regexp.MustCompile(`<body[^>]*>`)
+	htmlTag        = regexp.MustCompile(`<html[^>]*>`)
 )
 
 // servePage sends index.html as the page at name: its words in the head,
@@ -101,15 +102,27 @@ func (h *Handler) page(page webPage) []byte {
 	if page.canonical != "" {
 		head.WriteString(`  <link rel="canonical" href="` + attr(pageURL) + "\">\n")
 	}
+	for _, lang := range siteLanguages {
+		if path, ok := page.alternates[lang]; ok {
+			head.WriteString(`  <link rel="alternate" hreflang="` + lang + `" href="` + attr(h.origin+path) + "\">\n")
+		}
+	}
+	if path, ok := page.alternates["ar"]; ok {
+		head.WriteString(`  <link rel="alternate" hreflang="x-default" href="` + attr(h.origin+path) + "\">\n")
+	}
 	kind := "website"
 	if page.offer != nil {
 		kind = "product"
+	}
+	locale := page.locale
+	if locale == "" {
+		locale = "ar_LY"
 	}
 	properties := [][2]string{
 		{"og:title", shareTitle},
 		{"og:site_name", siteName},
 		{"og:type", kind},
-		{"og:locale", "ar_LY"},
+		{"og:locale", locale},
 	}
 	if page.canonical != "" {
 		properties = append(properties, [2]string{"og:url", pageURL})
@@ -148,6 +161,10 @@ func (h *Handler) page(page webPage) []byte {
 	}
 
 	index := descriptionTag.ReplaceAll(h.index, nil)
+	if page.lang != "" && page.lang != "ar" {
+		// The page's words are left to right; the app sets its own.
+		index = htmlTag.ReplaceAll(index, []byte(`<html lang="`+page.lang+`" dir="ltr">`))
+	}
 	out := make([]byte, 0, len(index)+head.Len()+len(page.content))
 	if at := titleTag.FindIndex(index); at != nil {
 		out = append(out, index[:at[0]]...)

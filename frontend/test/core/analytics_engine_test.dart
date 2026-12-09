@@ -1,6 +1,7 @@
 import 'dart:ui' show FrameTiming;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pointy_frontend/src/core/analytics_device_profile.dart';
 import 'package:pointy_frontend/src/core/analytics_engine.dart';
 import 'package:pointy_frontend/src/core/result.dart';
 import 'package:pointy_frontend/src/data/models/analytics_event.dart';
@@ -589,34 +590,31 @@ void _registerRunawayTests() {
       engine.dispose();
     });
 
-    test(
-      'signing in clears a backoff earned by the previous identity',
-      () async {
-        var now = DateTime.utc(2026, 8, 26, 12);
-        final sink = _FakeAnalyticsSink(shouldFail: true);
-        final engine = AnalyticsEngine(
-          sink,
-          storage: MemoryAnalyticsQueueStorage(installationId: 'relogin'),
-          flushInterval: const Duration(hours: 1),
-          maxBatchSize: 2,
-          clock: () => now,
-          initialFlushBackoff: const Duration(minutes: 30),
-        );
-        engine.setCurrentUser(1);
-        await engine.start();
-        await _trackMany(engine, 4);
-        final beforeLogin = sink.submittedBatches.length;
+    test('signing in clears a backoff earned by the previous identity', () async {
+      var now = DateTime.utc(2026, 8, 26, 12);
+      final sink = _FakeAnalyticsSink(shouldFail: true);
+      final engine = AnalyticsEngine(
+        sink,
+        storage: MemoryAnalyticsQueueStorage(installationId: 'relogin'),
+        flushInterval: const Duration(hours: 1),
+        maxBatchSize: 2,
+        clock: () => now,
+        initialFlushBackoff: const Duration(minutes: 30),
+      );
+      engine.setCurrentUser(1);
+      await engine.start();
+      await _trackMany(engine, 4);
+      final beforeLogin = sink.submittedBatches.length;
 
-        // A rejection is usually about credentials; new ones deserve a fresh try
-        // rather than serving out the old identity's penalty.
-        sink.shouldFail = false;
-        engine.setCurrentUser(2);
-        await _trackMany(engine, 2);
+      // A rejection is usually about credentials; new ones deserve a fresh try
+      // rather than serving out the old identity's penalty.
+      sink.shouldFail = false;
+      engine.setCurrentUser(2);
+      await _trackMany(engine, 2);
 
-        expect(sink.submittedBatches.length, greaterThan(beforeLogin));
-        engine.dispose();
-      },
-    );
+      expect(sink.submittedBatches.length, greaterThan(beforeLogin));
+      engine.dispose();
+    });
   });
 
   group('release builds are identifiable', () {
@@ -820,8 +818,7 @@ void _registerRunawayTests() {
       expect(
         engine.pendingEventCount,
         0,
-        reason:
-            'a price checker can never sign in, so anything it records is stranded',
+        reason: 'a price checker can never sign in, so anything it records is stranded',
       );
       engine.dispose();
     });
@@ -1076,11 +1073,15 @@ void _registerFrameSummaryTests() {
     late DateTime now;
     late AnalyticsEngine engine;
 
-    AnalyticsEngine build({Duration summary = const Duration(minutes: 5)}) {
+    AnalyticsEngine build({
+      Duration summary = const Duration(minutes: 5),
+      Future<AnalyticsDeviceProfile> Function()? profile,
+    }) {
       return AnalyticsEngine(
         sink,
         storage: MemoryAnalyticsQueueStorage(installationId: 'frames'),
         flushInterval: const Duration(hours: 1),
+        deviceProfile: profile,
         clock: () => now,
         frameTimingWindow: const Duration(seconds: 10),
         frameSummaryInterval: summary,
@@ -1160,7 +1161,8 @@ void _registerFrameSummaryTests() {
       expect(
         summary.metrics['window_count'],
         greaterThan(summary.metrics['reported_window_count']!),
-        reason: 'the reported window appears twice in the corpus — once as '
+        reason:
+            'the reported window appears twice in the corpus — once as '
             'itself and once in the roll-up — so both counts have to be there '
             'for anyone to avoid double-counting it',
       );
@@ -1181,6 +1183,50 @@ void _registerFrameSummaryTests() {
       await Future<void>.delayed(Duration.zero);
 
       expect(named('frontend.frame_summary'), hasLength(1));
+    });
+
+    test('frame rows say how the till draws', () async {
+      // A Lamsah export showed raster at 21 ms on a purchase screen and could
+      // not say whether the laptop was drawing on the CPU or a weak GPU.
+      engine = build(
+        summary: const Duration(seconds: 30),
+        profile: () async => const AnalyticsDeviceProfile(
+          attributes: {'renderer': 'software', 'gl_version': '2.1'},
+        ),
+      );
+      await engine.start();
+
+      engine.recordFrameTimings([_frame(totalUs: 45000)]);
+      now = now.add(const Duration(seconds: 11));
+      engine.recordFrameTimings([_frame(totalUs: 8000)]);
+      await quietWindow();
+      await quietWindow();
+      await engine.flush();
+
+      expect(
+        named('frontend.frame_timing').single.attributes['renderer'],
+        'software',
+      );
+      final summary = named('frontend.frame_summary').single;
+      expect(summary.attributes['renderer'], 'software');
+      expect(summary.attributes.containsKey('gl_version'), isFalse);
+      engine.dispose();
+    });
+
+    test('a build that does not know its renderer adds nothing', () async {
+      engine = build(summary: const Duration(seconds: 30));
+      await engine.start();
+
+      await quietWindow();
+      await quietWindow();
+      await quietWindow();
+      await engine.flush();
+
+      expect(
+        named('frontend.frame_summary').single.attributes,
+        isNot(contains('renderer')),
+      );
+      engine.dispose();
     });
 
     test('each screen is rolled up on its own', () async {

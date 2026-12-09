@@ -20,7 +20,7 @@ import '../../shared/esim_card_art.dart';
 import 'esim_format.dart';
 import 'esim_plan_sheet.dart';
 import 'esim_share.dart';
-import 'esim_split.dart';
+import '../../shared/split_page.dart';
 import 'esim_store_page.dart';
 import 'esim_support_banner.dart';
 import '../../shared/glass_bar.dart';
@@ -215,7 +215,7 @@ class _EsimDestinationPageState extends State<EsimDestinationPage> {
                             child: EsimHero(
                               name: widget.name,
                               country: widget.country,
-                              height: EsimSplit.of(context) ? 220 : 148,
+                              height: SplitPage.of(context) ? 220 : 148,
                             ),
                           ),
                           const SizedBox(height: CardsSpace.lg),
@@ -231,7 +231,7 @@ class _EsimDestinationPageState extends State<EsimDestinationPage> {
                       ],
                     );
             }
-            final wide = EsimSplit.of(context);
+            final wide = SplitPage.of(context);
             final hero = ContainerLanding(
               same: false,
               radius: CardsRadii.card,
@@ -286,7 +286,7 @@ class _EsimDestinationPageState extends State<EsimDestinationPage> {
                 ? null
                 : _Coverage(destination: destination);
             if (wide) {
-              return EsimSplit(
+              return SplitPage(
                 start: Builder(
                   builder: (context) => ListView(
                     padding: CardsLayout.page(
@@ -523,9 +523,10 @@ class _Coverage extends StatelessWidget {
       color: theme.colorScheme.onSurfaceVariant,
     );
     final countries = destination.countries;
+    final comma = l10n.localeName == 'ar' ? '، ' : ', ';
     final text = countries.length == 1
-        ? countries.first.networks.join('، ')
-        : [for (final c in countries) c.name].join('، ');
+        ? countries.first.networks.join(comma)
+        : [for (final c in countries) c.name].join(comma);
     if (text.isEmpty) {
       return const SizedBox.shrink();
     }

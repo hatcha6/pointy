@@ -426,7 +426,7 @@ void main() {
     final asked = <String?>[];
     final fixture = fixtureRelay();
     final client = MockClient((request) async {
-      if (request.url.path == '/v1/customers/catalog') {
+      if (request.url.path == '/v2/customers/catalog') {
         final auth = request.headers['Authorization'];
         asked.add(auth);
         if (auth != null && asked.length == 2) {

@@ -104,6 +104,12 @@ class _InAppNoticesState extends State<InAppNotices>
     open?.call();
   }
 
+  void _act() {
+    final act = _notice?.onAction;
+    _dismiss();
+    act?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     final notice = _notice;
@@ -131,6 +137,7 @@ class _InAppNoticesState extends State<InAppNotices>
                     child: _NoticeCard(
                       notice: notice,
                       onOpen: notice.onOpen == null ? null : _open,
+                      onAction: notice.onAction == null ? null : _act,
                       onClose: _dismiss,
                     ),
                   ),
@@ -144,10 +151,16 @@ class _InAppNoticesState extends State<InAppNotices>
 }
 
 class _NoticeCard extends StatelessWidget {
-  const _NoticeCard({required this.notice, this.onOpen, required this.onClose});
+  const _NoticeCard({
+    required this.notice,
+    this.onOpen,
+    this.onAction,
+    required this.onClose,
+  });
 
   final PushNotice notice;
   final VoidCallback? onOpen;
+  final VoidCallback? onAction;
   final VoidCallback onClose;
 
   @override
@@ -228,6 +241,22 @@ class _NoticeCard extends StatelessWidget {
                           ],
                         ),
                       ),
+                      if (onAction != null)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(
+                            start: CardsSpace.sm,
+                          ),
+                          child: FilledButton.tonal(
+                            onPressed: onAction,
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, 40),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: CardsSpace.md,
+                              ),
+                            ),
+                            child: Text(notice.actionLabel),
+                          ),
+                        ),
                       // Above the navigator there is no overlay for a
                       // tooltip: the label is for screen readers.
                       Semantics(

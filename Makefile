@@ -345,7 +345,7 @@ frontend-web-build: frontend-install ## Build the web app the relay serves on ap
 	cd "$(FRONTEND_DIR)" && ../tools/flutter_web_postbuild.sh
 
 CARDS_DIR ?= cards
-.PHONY: cards-install cards-check cards-run cards-web cards-web-build cards-preview cards-preview-live cards-temp-mail-preview cards-splash cards-bundle-art cards-bundle-shelf
+.PHONY: cards-install cards-check cards-run cards-web cards-web-build cards-preview cards-preview-live cards-temp-mail-preview cards-splash cards-bundle-art cards-bundle-shelf catalog-bnplus-limits
 CARDS_WEB_PORT ?= 8090
 CARDS_WEB_APP_PORT ?= 8093
 
@@ -366,14 +366,17 @@ cards-web-build: cards-install ## Build the web app for cards.dftr.ly (cards/bui
 	cd "$(CARDS_DIR)" && $(FLUTTER) build web --wasm --release --dart-define=CARDS_RELAY_URL=$(or $(CARDS_RELAY_URL),https://my.dftr.ly) --dart-define=CARDS_CHANNEL=web
 	cd "$(CARDS_DIR)" && ../tools/flutter_web_postbuild.sh
 
-cards-preview: cards-install ## Run the card app's preview harness (?screen=board|home|my-cards|account|brand) as a local web server.
+cards-preview: cards-install ## Run the card app's preview harness (?screen=board|on :8088 (/?screen=walk|home|home-live|notice|welcome|waiting|inbox|message|link|ended|busy|web, &theme=dark)|my-cards|account|brand) as a local web server.
 	cd "$(CARDS_DIR)" && $(FLUTTER) run -d web-server --web-hostname $(WEB_HOST) --web-port $(CARDS_WEB_PORT) -t lib/dev/cards_preview.dart
 
-cards-temp-mail-preview: cards-install ## The «بريد مؤقت» concept (dev only, scripted inbox) on :8088 (?screen=board|home|welcome|waiting|inbox|message|expired, &theme=dark).
+cards-temp-mail-preview: cards-install ## «بريد مؤقت» on the real app with an in-memory mail.tm, on :8088 (/?screen=walk|home|home-box|home-live|notice|welcome|waiting|inbox|message|link|ended|busy|web, &theme=dark, &duo=1 for the iPhone Duo).
 	cd "$(CARDS_DIR)" && $(FLUTTER) run -d web-server --web-hostname $(WEB_HOST) --web-port 8088 -t lib/dev/temp_mail_preview.dart
 
 cards-preview-live: cards-install ## The preview harness signed in on a local relay's real shelf (make relay-run + a pushed catalog): every screen, no sign-in, nothing paid.
 	cd "$(CARDS_DIR)" && $(FLUTTER) run -d web-server --web-hostname $(WEB_HOST) --web-port $(CARDS_WEB_PORT) -t lib/dev/cards_preview.dart --dart-define=CARDS_PREVIEW_RELAY=$(or $(CARDS_RELAY_URL),http://127.0.0.1:8091)
+
+catalog-bnplus-limits: ## Read BN Plus's per-order Max for every card (portal, read-only) and write max_quantity into ops/catalog/catalog.json.
+	set -a; . relay/.env; set +a; cd ops/catalog && python3 tools/bnplus_limits.py --apply
 
 cards-bundle-art: ## Render the bundle artworks (ops/catalog/logos/bundles, 800x500 PNG) the way the shelf's tiles are drawn.
 	python3 ops/catalog/tools/bundle_art.py
@@ -441,7 +444,7 @@ frontend-categories-preview: frontend-install ## Run the categories UI preview h
 frontend-navigation-preview: frontend-install ## Run the navigation drawer/rail preview harness as a local web server.
 	cd "$(FRONTEND_DIR)" && $(FLUTTER) run -d web-server --web-hostname $(WEB_HOST) --web-port $(WEB_PORT) -t lib/dev/navigation_preview.dart
 
-frontend-moamalat-preview: frontend-install ## Run the Moamalat card-verification UI preview harness (?screen=board|unlinked|alive|at-risk|reauth|switched|sheet).
+frontend-moamalat-preview: frontend-install ## Run the Moamalat card-verification UI preview harness (?screen=board|unon :8088 (/?screen=walk|home|home-live|notice|welcome|waiting|inbox|message|link|ended|busy|web, &theme=dark)ed|alive|at-risk|reauth|switched|sheet).
 	cd "$(FRONTEND_DIR)" && $(FLUTTER) run -d web-server --web-hostname $(WEB_HOST) --web-port $(WEB_PORT) -t lib/dev/moamalat_preview.dart
 
 frontend-bulk-price-preview: frontend-install ## Run the rule-driven bulk price editor UI preview harness (?screen=editor|filtered|selection|history|board, &dark=1).
@@ -582,7 +585,7 @@ frontend-messaging-preview: frontend-install ## Run the SMS (relay/Resala) setti
 frontend-user-settings-preview: frontend-install ## Run the account settings (profile / password / loans) UI preview harness as a local web server.
 	cd "$(FRONTEND_DIR)" && $(FLUTTER) run -d web-server --web-hostname $(WEB_HOST) --web-port $(WEB_PORT) -t lib/dev/user_settings_preview.dart
 
-frontend-conversations-preview: frontend-install ## Run the customer conversations (CRM inbox) UI preview harness as a local web server.
+frontend-conversations-preview: frontend-install ## Run the customer conversations (CRM on :8088 (/?screen=walk|home|home-live|notice|welcome|waiting|inbox|message|link|ended|busy|web, &theme=dark)) UI preview harness as a local web server.
 	cd "$(FRONTEND_DIR)" && $(FLUTTER) run -d web-server --web-hostname $(WEB_HOST) --web-port $(WEB_PORT) -t lib/dev/conversations_preview.dart
 
 frontend-campaigns-preview: frontend-install ## Run the campaign editor / approval (CRM) UI preview harness as a local web server.

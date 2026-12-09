@@ -188,6 +188,7 @@ func exerciseCustomerOffers(t *testing.T, customers CustomerStore, orders Custom
 	offer, err := offers.CreateCustomerOffer(ctx, CustomerOffer{
 		Name: "back", Title: "خصم 10٪", Kind: CustomerOfferPercent, Value: "10", MaxDiscount: "3",
 		Segments: []string{"at_risk"}, EndsAt: &ends, HoldoutPercent: 50, CreatedBy: "Hatem",
+		Personas: []string{"gamer", " gamer", ""}, Spare: []string{"routine", "brand_loyal"}, Spared: 3,
 	}, []CustomerOfferRecipient{
 		{CustomerID: given.ID, Segment: "at_risk"},
 		{CustomerID: held.ID, Segment: "at_risk", Holdout: true},
@@ -195,6 +196,10 @@ func exerciseCustomerOffers(t *testing.T, customers CustomerStore, orders Custom
 	})
 	if err != nil || offer.Recipients != 1 || offer.Holdouts != 1 || offer.UsesPerCustomer != 1 || !offer.Active {
 		t.Fatalf("created %+v %v", offer, err)
+	}
+	if read, err := offers.GetCustomerOffer(ctx, offer.ID); err != nil || len(read.Personas) != 1 || read.Personas[0] != "gamer" ||
+		len(read.Spare) != 2 || read.Spare[0] != "brand_loyal" || read.Spared != 3 {
+		t.Fatalf("offer personas read back = %+v %v", read, err)
 	}
 	if read, err := offers.GetCustomerOffer(ctx, offer.ID); err != nil || read.Value != "10.000" || read.MaxDiscount != "3.000" ||
 		read.HoldoutPercent != 50 || read.EndsAt == nil || !read.EndsAt.Equal(ends) {
@@ -236,6 +241,15 @@ func exerciseCustomerOffers(t *testing.T, customers CustomerStore, orders Custom
 	}
 	if mine, _ := offers.CustomerOffersFor(ctx, given.ID, clock.Now()); len(mine) != 1 {
 		t.Fatalf("after a cancelled order: %+v", mine)
+	}
+
+	// Its words in the app's other languages, written after it was made.
+	texts := map[string]OfferWords{"en": {Title: "Winter discount", Badge: "Winter"}}
+	if _, err := offers.UpdateCustomerOffer(ctx, offer.ID, CustomerOfferUpdate{Texts: &texts}); err != nil {
+		t.Fatal(err)
+	}
+	if read, err := offers.GetCustomerOffer(ctx, offer.ID); err != nil || read.Texts["en"].Title != "Winter discount" || read.Title != offer.Title {
+		t.Fatalf("texts after an update: %+v %v", read.Texts, err)
 	}
 
 	// Stopped, or past its end: gone.
@@ -371,6 +385,31 @@ func exerciseCustomerOffers(t *testing.T, customers CustomerStore, orders Custom
 	if facts, err := insights.CustomerOrderFacts(ctx); err != nil || len(facts) != 1 || facts[0].CustomerID != other.ID ||
 		facts[0].Total != "20.000" || facts[0].Discount != "0.000" || facts[0].Channel != "ios" || facts[0].SupplierCost != "" {
 		t.Fatalf("order facts %+v %v", facts, err)
+	}
+	// What the traits read: every real checkout, the delivered one included.
+	if traitStore, ok := insights.(CustomerTraitStore); !ok {
+		t.Fatal("the store reads no checkouts")
+	} else {
+		attempts, err := traitStore.CustomerAttemptFacts(ctx, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, attempt := range attempts {
+			if attempt.ID == sold.ID {
+				found = attempt.Status == CustomerOrderDelivered && attempt.Total == "20.000" &&
+					attempt.Method == "dafa_sadad" && attempt.PaidAt != nil && attempt.Recipient == ""
+			}
+		}
+		if !found {
+			t.Fatalf("attempt facts %+v", attempts)
+		}
+		if later, err := traitStore.CustomerAttemptFacts(ctx, clock.Now().Add(time.Hour)); err != nil || len(later) != 0 {
+			t.Fatalf("attempts since later %+v %v", later, err)
+		}
+		if _, err := traitStore.CustomerSources(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	only, total, err := customers.(CustomerAdminStore).ListCustomers(ctx, CustomerListFilter{OnlyIDs: true, IDs: []string{held.ID}})
 	if err != nil || total != 1 || len(only) != 1 || only[0].ID != held.ID {

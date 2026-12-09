@@ -309,7 +309,7 @@ func (s HTTPServer) handleCustomerOrderCreate(w http.ResponseWriter, r *http.Req
 			closed, _, _ := orders.CloseCustomerOrder(detached, order.ID, control.CustomerOrderFailed, "method_required",
 				"the credit no longer covers the order")
 			writeCustomerError(w, http.StatusUnprocessableEntity, walletCodeUnsupportedMethod, "choose a payment method",
-				map[string]any{"order": customerOrderPayload(closed, nil, false)})
+				map[string]any{"order": s.orderPayload(r, closed, nil, false)})
 			return
 		}
 		order, ok = s.startCustomerPayment(w, r, orders, order, method, payer)
@@ -321,7 +321,7 @@ func (s HTTPServer) handleCustomerOrderCreate(w http.ResponseWriter, r *http.Req
 	}
 	// The credit paid for everything: buy the card now.
 	order, codes, pending := s.advanceCustomerOrder(detached, orders, cards, order, true)
-	writeJSON(w, http.StatusCreated, map[string]any{"order": customerOrderPayload(order, codes, pending)})
+	writeJSON(w, http.StatusCreated, map[string]any{"order": s.orderPayload(r, order, codes, pending)})
 }
 
 // startCustomerPayment asks Dafa to start collecting what the order owes.
@@ -365,7 +365,7 @@ func (s HTTPServer) startCustomerPayment(
 		}
 		s.logger().Warn("customer payment did not start", "order_id", order.ID, "code", failure.code, "detail", failure.detail)
 		writeCustomerError(w, failure.status, failure.code, failure.message(), failure.extra(map[string]any{
-			"order": customerOrderPayload(closed, nil, false),
+			"order": s.orderPayload(r, closed, nil, false),
 		}))
 		return order, false
 	}
@@ -379,7 +379,7 @@ func (s HTTPServer) startCustomerPayment(
 		closed, _, _ := orders.CloseCustomerOrder(detached, order.ID, control.CustomerOrderFailed, walletCodeOutcomeUnknown,
 			"dafa payment "+payment.ID+" started but could not be recorded")
 		writeCustomerError(w, http.StatusInternalServerError, "internal_error", "relay store failed",
-			map[string]any{"order": customerOrderPayload(closed, nil, false)})
+			map[string]any{"order": s.orderPayload(r, closed, nil, false)})
 		return order, false
 	}
 	return attached, true
@@ -750,7 +750,7 @@ func (s HTTPServer) answerCustomerOrder(w http.ResponseWriter, r *http.Request, 
 			order, codes, pending = s.advanceCustomerOrder(ctx, orders, cards, order, true)
 		}
 	}
-	payload := customerOrderPayload(order, codes, pending)
+	payload := s.orderPayload(r, order, codes, pending)
 	if order.Status != control.CustomerOrderAwaitingPayment {
 		if report := s.latestCustomerReport(ctx, order.ID); report != nil {
 			payload["report"] = report
@@ -845,9 +845,12 @@ func (s HTTPServer) handleCustomerOrderList(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	payloads := make([]map[string]any, 0, len(list))
+	names := s.orderNamesIn(r.Context(), customerLanguage(r))
 	for _, order := range list {
 		// The list never re-reads codes: one order's read does.
-		payloads = append(payloads, customerOrderPayload(order, nil, order.Status == control.CustomerOrderDelivered))
+		payload := customerOrderPayload(order, nil, order.Status == control.CustomerOrderDelivered)
+		payload["name"] = names.name(order)
+		payloads = append(payloads, payload)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"orders": payloads})
 }
@@ -907,14 +910,14 @@ func (s HTTPServer) handleCustomerOrderConfirm(w http.ResponseWriter, r *http.Re
 		return
 	case !known || method.kind() != walletKindOTP:
 		writeCustomerError(w, http.StatusConflict, walletCodeNotOTPMethod, "this order is paid on the gateway's page",
-			map[string]any{"order": customerOrderPayload(order, nil, false)})
+			map[string]any{"order": s.orderPayload(r, order, nil, false)})
 		return
 	case order.PaymentID == "":
 		writeCustomerError(w, http.StatusConflict, walletCodeInFlight, "the payment is being set up; retry shortly", nil)
 		return
 	case !valid:
 		writeCustomerError(w, http.StatusUnprocessableEntity, walletCodeInvalidOTP, "type the code your wallet sent you",
-			map[string]any{"order": customerOrderPayload(order, nil, false)})
+			map[string]any{"order": s.orderPayload(r, order, nil, false)})
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())
@@ -930,7 +933,7 @@ func (s HTTPServer) handleCustomerOrderConfirm(w http.ResponseWriter, r *http.Re
 		s.logger().Warn("customer order closed before its wallet code was sent: the card cannot be bought now",
 			"order_id", order.ID, "item", order.ItemKey, "reason", reason)
 		writeCustomerError(w, http.StatusConflict, "item_unavailable", "this card cannot be bought right now",
-			map[string]any{"order": customerOrderPayload(closed, nil, false)})
+			map[string]any{"order": s.orderPayload(r, closed, nil, false)})
 		return
 	}
 	counted, recorded, err := orders.RecordCustomerOrderOTPAttempt(ctx, order.ID, maxWalletOTPAttempts)
@@ -940,7 +943,7 @@ func (s HTTPServer) handleCustomerOrderConfirm(w http.ResponseWriter, r *http.Re
 	}
 	if !recorded {
 		if counted.Status == control.CustomerOrderAwaitingPayment {
-			s.closeCustomerOrderAnswer(w, ctx, orders, counted, walletCodeOTPAttemptsExceeded, "too many wrong codes")
+			s.closeCustomerOrderAnswer(w, r, ctx, orders, counted, walletCodeOTPAttemptsExceeded, "too many wrong codes")
 			return
 		}
 		s.answerCustomerOrder(w, r, orders, counted, http.StatusOK)
@@ -948,7 +951,7 @@ func (s HTTPServer) handleCustomerOrderConfirm(w http.ResponseWriter, r *http.Re
 	}
 	order = counted
 	if order.Review {
-		s.confirmReviewPayment(w, ctx, orders, cards, order, otp)
+		s.confirmReviewPayment(w, r, ctx, orders, cards, order, otp)
 		return
 	}
 	callCtx, cancel := context.WithTimeout(ctx, s.Wallet.requestTimeout())
@@ -962,18 +965,18 @@ func (s HTTPServer) handleCustomerOrderConfirm(w http.ResponseWriter, r *http.Re
 		}
 		if paid.Status == control.CustomerOrderAwaitingPayment {
 			writeJSON(w, http.StatusAccepted, map[string]any{
-				"order": customerOrderPayload(paid, nil, false), "code": walletCodeAwaitingGateway,
+				"order": s.orderPayload(r, paid, nil, false), "code": walletCodeAwaitingGateway,
 			})
 			return
 		}
 		paid, codes, pending := s.advanceCustomerOrder(ctx, orders, cards, paid, true)
-		writeJSON(w, http.StatusOK, map[string]any{"order": customerOrderPayload(paid, codes, pending)})
+		writeJSON(w, http.StatusOK, map[string]any{"order": s.orderPayload(r, paid, codes, pending)})
 		return
 	}
 	attemptsLeft := max(0, maxWalletOTPAttempts-order.OTPAttempts)
 	var apiErr *dafa.APIError
 	if errors.As(err, &apiErr) && apiErr.Status < 500 && apiErr.Status != http.StatusTooManyRequests {
-		extra := map[string]any{"order": customerOrderPayload(order, nil, false), "attempts_left": attemptsLeft,
+		extra := map[string]any{"order": s.orderPayload(r, order, nil, false), "attempts_left": attemptsLeft,
 			"gateway_message": apiErr.Message}
 		switch {
 		case apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden:
@@ -986,10 +989,10 @@ func (s HTTPServer) handleCustomerOrderConfirm(w http.ResponseWriter, r *http.Re
 			// this payment ("OTP_ATTEMPTS_UNEXPECTED maximum verification
 			// attempts reached"): the order ends as too many wrong codes, not
 			// as the gateway's fault.
-			s.closeCustomerOrderAnswer(w, ctx, orders, order, walletCodeOTPAttemptsExceeded, apiErrorDetail(apiErr))
+			s.closeCustomerOrderAnswer(w, r, ctx, orders, order, walletCodeOTPAttemptsExceeded, apiErrorDetail(apiErr))
 		case apiErr.Retryable && apiErr.Fault == "payer":
 			if attemptsLeft == 0 {
-				s.closeCustomerOrderAnswer(w, ctx, orders, order, walletCodeOTPAttemptsExceeded, apiErrorDetail(apiErr))
+				s.closeCustomerOrderAnswer(w, r, ctx, orders, order, walletCodeOTPAttemptsExceeded, apiErrorDetail(apiErr))
 				return
 			}
 			writeCustomerError(w, http.StatusUnprocessableEntity, walletCodeOTPRejected, walletFailureMessage(walletCodeOTPRejected), extra)
@@ -1003,7 +1006,7 @@ func (s HTTPServer) handleCustomerOrderConfirm(w http.ResponseWriter, r *http.Re
 			if apiErr.Code == "" || (apiErr.Fault != "" && apiErr.Fault != "payer") {
 				code = walletCodeGatewayRejected
 			}
-			s.closeCustomerOrderAnswer(w, ctx, orders, order, code, apiErrorDetail(apiErr))
+			s.closeCustomerOrderAnswer(w, r, ctx, orders, order, code, apiErrorDetail(apiErr))
 		}
 		return
 	}
@@ -1011,11 +1014,11 @@ func (s HTTPServer) handleCustomerOrderConfirm(w http.ResponseWriter, r *http.Re
 	verified, verifyErr := s.verifyCustomerPayment(ctx, orders, order, "confirm_recovery")
 	if verifyErr == nil && verified.Status != control.CustomerOrderAwaitingPayment {
 		verified, codes, pending := s.advanceCustomerOrder(ctx, orders, cards, verified, true)
-		writeJSON(w, http.StatusOK, map[string]any{"order": customerOrderPayload(verified, codes, pending)})
+		writeJSON(w, http.StatusOK, map[string]any{"order": s.orderPayload(r, verified, codes, pending)})
 		return
 	}
 	writeCustomerError(w, http.StatusBadGateway, walletCodeConfirmUnknown, walletFailureMessage(walletCodeConfirmUnknown),
-		map[string]any{"order": customerOrderPayload(order, nil, false), "attempts_left": attemptsLeft, "retryable": true})
+		map[string]any{"order": s.orderPayload(r, order, nil, false), "attempts_left": attemptsLeft, "retryable": true})
 }
 
 // customerOrderUnbuyable says why an order's cards cannot be bought now (""
@@ -1073,14 +1076,14 @@ func (s HTTPServer) customerBundleUnbuyable(ctx context.Context, cards control.V
 	return sharedFundsReason(rankings)
 }
 
-func (s HTTPServer) closeCustomerOrderAnswer(w http.ResponseWriter, ctx context.Context, orders control.CustomerOrderStore, order control.CustomerOrder, code, detail string) {
+func (s HTTPServer) closeCustomerOrderAnswer(w http.ResponseWriter, r *http.Request, ctx context.Context, orders control.CustomerOrderStore, order control.CustomerOrder, code, detail string) {
 	closed, _, err := orders.CloseCustomerOrder(ctx, order.ID, control.CustomerOrderFailed, code, detail)
 	if err != nil {
 		s.customerInternalError(w, "closing a customer order failed", err)
 		return
 	}
 	writeCustomerError(w, http.StatusUnprocessableEntity, code, walletFailureMessage(code),
-		map[string]any{"order": customerOrderPayload(closed, nil, false), "attempts_left": 0})
+		map[string]any{"order": s.orderPayload(r, closed, nil, false), "attempts_left": 0})
 }
 
 // handleCustomerOrderCancel serves POST /v1/customers/orders/{id}/cancel. Only
@@ -1106,7 +1109,7 @@ func (s HTTPServer) handleCustomerOrderCancel(w http.ResponseWriter, r *http.Req
 		verified, err := s.verifyCustomerPayment(r.Context(), orders, order, "cancel")
 		if err != nil {
 			writeCustomerError(w, http.StatusServiceUnavailable, "payment_check_failed",
-				"could not check the card payment; retry", map[string]any{"order": customerOrderPayload(order, nil, false)})
+				"could not check the card payment; retry", map[string]any{"order": s.orderPayload(r, order, nil, false)})
 			return
 		}
 		if verified.Status != control.CustomerOrderAwaitingPayment {
@@ -1121,7 +1124,7 @@ func (s HTTPServer) handleCustomerOrderCancel(w http.ResponseWriter, r *http.Req
 		s.customerInternalError(w, "cancelling a customer order failed", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"order": customerOrderPayload(closed, nil, false), "applied": applied})
+	writeJSON(w, http.StatusOK, map[string]any{"order": s.orderPayload(r, closed, nil, false), "applied": applied})
 }
 
 func (s HTTPServer) handleCustomerCredit(w http.ResponseWriter, r *http.Request, customer control.Customer) {

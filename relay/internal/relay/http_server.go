@@ -199,6 +199,10 @@ type HTTPServer struct {
 	// CustomerPush sends the console's notifications to the app (Firebase
 	// Cloud Messaging); nil when no service account is configured.
 	CustomerPush CustomerPusher
+	// CustomerMarketingPushCap is how many marketing pushes (audiences,
+	// offers, nudges) one customer gets in a week; nil is
+	// [DefaultCustomerMarketingPushCap], 0 or less no cap.
+	CustomerMarketingPushCap *int
 	// Wallet (Dafa). The company's payment gateway account that shops top up
 	// their prepaid balance through; the API key lives only here.
 	Wallet WalletConfig
@@ -660,7 +664,7 @@ func (s HTTPServer) route(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.withAdmin(w, r, s.handleCustomerAdminRoutes)
-	case strings.HasPrefix(r.URL.Path, "/v1/customers/"):
+	case strings.HasPrefix(r.URL.Path, "/v1/customers/"), strings.HasPrefix(r.URL.Path, "/v2/customers/"):
 		// «دفتر كروت» customers: phone sign-in and their sessions (customer
 		// access token; no installation).
 		s.handleCustomerRoutes(w, r)

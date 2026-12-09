@@ -89,6 +89,14 @@ type CustomerOffer struct {
 	// customers were in them then and were given it.
 	Segments   []string `json:"segments"`
 	Recipients int      `json:"recipients"`
+	// Personas narrow Segments to customers holding any of them (or, with
+	// no Segments, are the audience on their own).
+	Personas []string `json:"personas,omitempty"`
+	// Spare are personas whose holders were left out: a discount wasted on
+	// those who buy on a rhythm or keep to one brand anyway. Spared is how
+	// many were.
+	Spare  []string `json:"spare,omitempty"`
+	Spared int      `json:"spared,omitempty"`
 	// HoldoutPercent of those customers, drawn at random, were held out:
 	// not given it, and watched all the same (Holdouts of them). What they
 	// bought without it is what the offer is measured against: an offer whose
@@ -104,6 +112,9 @@ type CustomerOffer struct {
 	// Orders are priced one at a time, so the last may pass it by its own
 	// discount, never more.
 	Budget string `json:"budget"`
+	// Texts is the offer's words in the app's other languages ("en", "fr"),
+	// written by the operator; a word left blank is the Arabic.
+	Texts map[string]OfferWords `json:"texts,omitempty"`
 	// Notice is what its recipients are told, and when.
 	Notice    CustomerOfferNotice `json:"notice"`
 	StartsAt  time.Time           `json:"starts_at"`
@@ -112,6 +123,68 @@ type CustomerOffer struct {
 	CreatedBy string              `json:"created_by,omitempty"`
 	CreatedAt time.Time           `json:"created_at"`
 	UpdatedAt time.Time           `json:"updated_at"`
+}
+
+// OfferWords is an offer's words in one language other than Arabic.
+type OfferWords struct {
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	Badge       string `json:"badge,omitempty"`
+	NoticeTitle string `json:"notice_title,omitempty"`
+	NoticeBody  string `json:"notice_body,omitempty"`
+}
+
+// NormalizeOfferTexts trims texts, keeps only the app's other languages and
+// the words written, and refuses words longer than the Arabic may be.
+func NormalizeOfferTexts(texts map[string]OfferWords) (map[string]OfferWords, error) {
+	var out map[string]OfferWords
+	for lang, words := range texts {
+		if lang == "ar" || CustomerLanguage(lang) != lang {
+			return nil, errors.Join(ErrCustomerOfferInvalid, errors.New("texts are for en and fr"))
+		}
+		words = OfferWords{
+			Title: strings.TrimSpace(words.Title), Description: strings.TrimSpace(words.Description),
+			Badge: strings.TrimSpace(words.Badge), NoticeTitle: strings.TrimSpace(words.NoticeTitle),
+			NoticeBody: strings.TrimSpace(words.NoticeBody),
+		}
+		for _, short := range []string{words.Title, words.Badge, words.NoticeTitle} {
+			if len([]rune(short)) > maxCustomerOfferText {
+				return nil, errors.Join(ErrCustomerOfferInvalid, errors.New("a translated title is too long"))
+			}
+		}
+		if len([]rune(words.Description)) > maxCustomerOfferNotes || len([]rune(words.NoticeBody)) > maxCustomerOfferNotes {
+			return nil, errors.Join(ErrCustomerOfferInvalid, errors.New("a translated text is too long"))
+		}
+		if words == (OfferWords{}) {
+			continue
+		}
+		if out == nil {
+			out = map[string]OfferWords{}
+		}
+		out[lang] = words
+	}
+	return out, nil
+}
+
+// In is the offer's words in lang: each one written for it, else the Arabic.
+func (o CustomerOffer) In(lang string) OfferWords {
+	words := OfferWords{Title: o.Title, Description: o.Description, Badge: o.Badge,
+		NoticeTitle: o.Notice.Title, NoticeBody: o.Notice.Body}
+	given, ok := o.Texts[CustomerLanguage(lang)]
+	if !ok || lang == "ar" {
+		return words
+	}
+	pick := func(text, fallback string) string {
+		if text != "" {
+			return text
+		}
+		return fallback
+	}
+	return OfferWords{
+		Title: pick(given.Title, words.Title), Description: pick(given.Description, words.Description),
+		Badge: pick(given.Badge, words.Badge), NoticeTitle: pick(given.NoticeTitle, words.NoticeTitle),
+		NoticeBody: pick(given.NoticeBody, words.NoticeBody),
+	}
 }
 
 // CustomerOfferNotice is the notifications an offer sends its recipients
@@ -151,6 +224,7 @@ type CustomerOfferUpdate struct {
 	Title       *string
 	Description *string
 	Badge       *string
+	Texts       *map[string]OfferWords
 	EndsAt      **time.Time
 	Active      *bool
 	// Remind turns the reminder before the end on or off.
@@ -220,6 +294,11 @@ func normalizeCustomerOffer(offer CustomerOffer, now time.Time) (CustomerOffer, 
 	offer.Title = strings.TrimSpace(offer.Title)
 	offer.Description = strings.TrimSpace(offer.Description)
 	offer.CreatedBy = strings.TrimSpace(offer.CreatedBy)
+	texts, err := NormalizeOfferTexts(offer.Texts)
+	if err != nil {
+		return CustomerOffer{}, err
+	}
+	offer.Texts = texts
 	if offer.Name == "" || offer.Title == "" {
 		return invalid("an offer needs a name and a title")
 	}
@@ -254,11 +333,14 @@ func normalizeCustomerOffer(offer CustomerOffer, now time.Time) (CustomerOffer, 
 			cleaned = append(cleaned, segment)
 		}
 	}
+	offer.Personas, offer.Spare = cleanKeys(offer.Personas), cleanKeys(offer.Spare)
 	switch {
-	case offer.Audience == CustomerOfferForEveryone && (len(cleaned) > 0 || offer.HoldoutPercent != 0):
-		return invalid("an offer for everyone names no segments and holds no one out")
-	case offer.Audience == CustomerOfferForSegments && (len(cleaned) == 0 || len(cleaned) > maxCustomerOfferSegments):
-		return invalid("an offer is for one segment or more")
+	case offer.Audience == CustomerOfferForEveryone && (len(cleaned) > 0 || len(offer.Personas) > 0 || len(offer.Spare) > 0 || offer.HoldoutPercent != 0):
+		return invalid("an offer for everyone names no segments or personas and holds no one out")
+	case offer.Audience == CustomerOfferForSegments && (len(cleaned)+len(offer.Personas) == 0 || len(cleaned) > maxCustomerOfferSegments):
+		return invalid("an offer is for one segment or persona or more")
+	case len(offer.Personas) > maxCustomerOfferSegments || len(offer.Spare) > maxCustomerOfferSegments:
+		return invalid("too many personas")
 	}
 	sort.Strings(cleaned)
 	offer.Segments = cleaned
@@ -316,6 +398,13 @@ func applyCustomerOfferUpdate(offer CustomerOffer, update CustomerOfferUpdate, n
 	if update.Badge != nil {
 		offer.Badge = *update.Badge
 	}
+	if update.Texts != nil {
+		texts, err := NormalizeOfferTexts(*update.Texts)
+		if err != nil {
+			return CustomerOffer{}, err
+		}
+		offer.Texts = texts
+	}
 	if update.Active != nil {
 		offer.Active = *update.Active
 	}
@@ -332,6 +421,7 @@ func applyCustomerOfferUpdate(offer CustomerOffer, update CustomerOfferUpdate, n
 		GetPercent: offer.GetPercent, Scope: offer.Scope, Badge: offer.Badge, Audience: offer.Audience,
 		UsesPerCustomer: offer.UsesPerCustomer, MaxRedemptions: offer.MaxRedemptions, Budget: offer.Budget,
 		HoldoutPercent: offer.HoldoutPercent, StartsAt: offer.StartsAt, EndsAt: offer.EndsAt, Notice: offer.Notice,
+		Personas: offer.Personas, Spare: offer.Spare,
 	}, now)
 	if err != nil {
 		return CustomerOffer{}, err
@@ -786,4 +876,22 @@ func (s *FileStore) CustomerOfferUses(_ context.Context, id string) (map[string]
 		}
 	}
 	return each, offerUseCounts(orders, id, ""), nil
+}
+
+// cleanKeys trims, drops empties and repeats, and sorts.
+func cleanKeys(keys []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, key := range keys {
+		key = strings.TrimSpace(key)
+		if key != "" && !seen[key] {
+			seen[key] = true
+			out = append(out, key)
+		}
+	}
+	sort.Strings(out)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

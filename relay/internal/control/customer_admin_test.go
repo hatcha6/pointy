@@ -115,6 +115,29 @@ func exerciseCustomerAdminStore(t *testing.T, store customerAdminTestStore, cloc
 		t.Fatalf("someone else's session: %v", err)
 	}
 
+	// Each device keeps the app's language (the tablet's token moved away).
+	languages := store.(interface {
+		CustomerLanguageStore
+		CustomerPushDevices(context.Context, []string) (map[string][]CustomerSession, error)
+	})
+	if err := languages.SetCustomerSessionLanguage(ctx, buyer.ID, phone.ID, "en"); err != nil {
+		t.Fatal(err)
+	}
+	if err := languages.SetCustomerSessionLanguage(ctx, browser.ID, tablet.ID, "fr"); !errors.Is(err, ErrCustomerSessionNotFound) {
+		t.Fatalf("someone else's session language: %v", err)
+	}
+	devices, err := languages.CustomerPushDevices(ctx, []string{buyer.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spoken := map[string]string{}
+	for _, device := range devices[buyer.ID] {
+		spoken[device.PushToken] = device.Language
+	}
+	if len(spoken) != 1 || spoken["tok-iphone"] != "en" {
+		t.Fatalf("device languages = %v", spoken)
+	}
+
 	// A delivered order (real money) and a review one (not counted as spent).
 	order, _, err := store.BeginCustomerOrder(ctx, CustomerOrder{
 		CustomerID: buyer.ID, IdempotencyKey: "o-1", Channel: "apk", ItemKey: "libyana-10", BrandKey: "libyana",

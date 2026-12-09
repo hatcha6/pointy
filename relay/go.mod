@@ -8,6 +8,7 @@ require (
 	github.com/go-webauthn/webauthn v0.17.1
 	github.com/jackc/pgx/v5 v5.9.2
 	github.com/redis/go-redis/v9 v9.20.0
+	golang.org/x/text v0.36.0
 )
 
 require (
@@ -28,5 +29,4 @@ require (
 	golang.org/x/image v0.39.0 // indirect
 	golang.org/x/sync v0.20.0 // indirect
 	golang.org/x/sys v0.43.0 // indirect
-	golang.org/x/text v0.36.0 // indirect
 )

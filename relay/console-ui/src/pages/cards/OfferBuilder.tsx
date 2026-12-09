@@ -8,6 +8,24 @@ import { OfferPreview } from "../../components/cards/OfferPreview";
 import { useCatalogItems } from "../../lib/picker";
 import { badgeText, discountOn, offerKindInfo, termsProblems, type OfferKind, type OfferTerms } from "../../lib/offers";
 import { emptyOffer, segmentInfo, segmentKeys, segmentOrder, useSegments, type CustomerOffer, type OfferDraft, type SegmentKey } from "../../lib/segments";
+import { counted, nouns, personaInfo, personaOrder, useTraits, type PersonaKey } from "../../lib/personas";
+import { useAudienceCount } from "../../lib/engagement";
+import { OtherLanguages, writtenTexts, type LanguageField } from "../../components/cards/OtherLanguages";
+
+/** An offer's words for the other languages (the relay's OfferWords). */
+export function offerLanguageFields(pushes: boolean): LanguageField[] {
+  return [
+    { key: "title", label: "العنوان", max: 120 },
+    { key: "description", label: "سطر تحته", max: 200 },
+    { key: "badge", label: "الشارة", max: 24 },
+    ...(pushes
+      ? [
+          { key: "notice_title", label: "عنوان الإشعار", max: 120 },
+          { key: "notice_body", label: "نص الإشعار", long: true, max: 300 },
+        ]
+      : []),
+  ];
+}
 
 /** eSIMs are scoped by their own category, which the cards' catalog has not. */
 const ESIM = { key: "esim", name: "شرائح eSIM" };
@@ -39,6 +57,8 @@ export function draftOf(offer: CustomerOffer): Partial<OfferDraft> {
     items: offer.scope?.items ?? [],
     audience: offer.audience,
     segments: offer.segments,
+    personas: offer.personas ?? [],
+    spare: offer.spare ?? [],
     holdout: String(offer.holdout_percent),
     days: String(days),
     usesPerCustomer: String(offer.uses_per_customer || 1),
@@ -46,6 +66,7 @@ export function draftOf(offer: CustomerOffer): Partial<OfferDraft> {
     badge: offer.badge ?? "",
     notifyTitle: offer.notice?.title ?? "",
     notifyBody: offer.notice?.body ?? "",
+    texts: offer.texts,
     remind: !!offer.notice?.remind,
     budget: plain(offer.budget),
     startsAt: "",
@@ -93,11 +114,18 @@ export function OfferBuilder() {
   const catalog = useCatalogItems();
   const save = useAction<{ offer: { id: string } }>({ invalidate: [segmentKeys.all], success: "أُنشئ العرض", passkey: true });
 
+  const traits = useTraits();
   const stats = segments.data?.segments ?? [];
   const everyone = draft.audience === "everyone";
   const chosen = stats.filter((s) => draft.segments.includes(s.key));
-  const people = everyone ? (segments.data?.overview.customers ?? 0) : chosen.reduce((n, s) => n + s.customers, 0);
-  const reachable = everyone ? (segments.data?.overview.reachable ?? 0) : chosen.reduce((n, s) => n + s.reachable, 0);
+  // Segments AND personas, less those spared: counted by the relay.
+  const audience = useAudienceCount(draft.segments, draft.personas, draft.spare, !everyone);
+  const picked = draft.segments.length + draft.personas.length > 0;
+  const people = everyone ? (segments.data?.overview.customers ?? 0) : picked ? (audience.data?.offered ?? 0) : 0;
+  const reachable = everyone ? (segments.data?.overview.reachable ?? 0) : picked ? (audience.data?.reachable ?? 0) : 0;
+  const spared = everyone ? 0 : (audience.data?.spared ?? 0);
+  const togglePersona = (field: "personas" | "spare", key: PersonaKey) =>
+    set({ [field]: draft[field].includes(key) ? draft[field].filter((k) => k !== key) : [...draft[field], key] });
   const holdout = everyone ? 0 : Math.min(Math.max(Number(draft.holdout) || 0, 0), 50);
   const given = people - Math.floor((people * holdout) / 100);
   const terms = termsOf(draft);
@@ -105,8 +133,8 @@ export function OfferBuilder() {
     ...termsProblems(terms),
     ...(!draft.name.trim() ? ["أعطِ العرض اسماً."] : []),
     ...(!draft.title.trim() ? ["اكتب ما يراه الزبون."] : []),
-    ...(!everyone && draft.segments.length === 0 ? ["اختر شريحة أو أكثر، أو اجعله للجميع."] : []),
-    ...(!everyone && draft.segments.length > 0 && given <= 0 ? ["لا زبون في هذه الشرائح يحصل على العرض."] : []),
+    ...(!everyone && !picked ? ["اختر شريحة أو سلوكاً أو أكثر، أو اجعله للجميع."] : []),
+    ...(!everyone && picked && audience.isSuccess && given <= 0 ? ["لا زبون في هذا الجمهور يحصل على العرض."] : []),
     ...(!(Number(draft.days) > 0) ? ["المدة يوم على الأقل."] : []),
     ...(draft.startsAt && new Date(draft.startsAt).getTime() < Date.now() - 5 * 60_000 ? ["وقت البدء مضى: اتركه فارغاً ليبدأ الآن."] : []),
     ...(draft.budget.trim() && !(Number(draft.budget) > 0) ? ["الميزانية مبلغ أكبر من صفر، أو اتركها فارغة."] : []),
@@ -130,12 +158,14 @@ export function OfferBuilder() {
       ...terms,
       audience: draft.audience,
       segments: everyone ? [] : draft.segments,
+      ...(everyone ? {} : { personas: draft.personas, spare: draft.spare }),
       uses_per_customer: Number(draft.usesPerCustomer) || 1,
       max_redemptions: Number(draft.maxRedemptions) || 0,
       starts_at: draft.startsAt ? starts.toISOString() : undefined,
       ends_at: ends.toISOString(),
       holdout_percent: holdout,
       budget: draft.budget.trim() || undefined,
+      texts: writtenTexts(draft.texts),
       notify:
         notify || remind
           ? { title: notify ? draft.notifyTitle.trim() : "", body: notify ? draft.notifyBody.trim() : "", remind }
@@ -243,7 +273,7 @@ export function OfferBuilder() {
                 value={draft.audience}
                 onChange={(audience) => set({ audience })}
                 options={[
-                  { id: "segments", label: "شرائح مختارة" },
+                  { id: "segments", label: "شرائح وسلوك" },
                   { id: "everyone", label: "الجميع" },
                 ]}
               />
@@ -253,7 +283,7 @@ export function OfferBuilder() {
                 </p>
               ) : (
                 <>
-                  <Field label="الشرائح" help={people ? `${count(people)} زبوناً، ${count(reachable)} منهم يستقبلون الإشعارات.` : "اختر شريحة أو أكثر."}>
+                  <Field label="الشرائح" help={picked ? `يحصل عليه ${counted(people, nouns.customer)}، ومن الجمهور يستقبل الإشعارات ${counted(reachable, nouns.customer)}.` : "اختر شريحة أو سلوكاً أو أكثر."}>
                     <div className="chips">
                       {segmentOrder.map((key) => {
                         const s = stats.find((x) => x.key === key);
@@ -270,6 +300,31 @@ export function OfferBuilder() {
                           </button>
                         );
                       })}
+                    </div>
+                  </Field>
+                  <Field label="السلوك" help="اختياري: يضيّق الشرائح إلى من له أحد هذه الأنماط، أو يكفي وحده.">
+                    <div className="chips">
+                      {personaOrder.map((key) => {
+                        const p = traits.data?.personas.find((x) => x.key === key);
+                        const on = draft.personas.includes(key);
+                        return (
+                          <button key={key} type="button" className={`chip ${on ? "on" : ""}`} title={personaInfo[key].about} onClick={() => togglePersona("personas", key)}>
+                            {personaInfo[key].label} · {count(p?.customers ?? 0)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </Field>
+                  <Field
+                    label="لا يحصل عليه"
+                    help={`من يشتري بانتظام أو يلتزم بعلامة يشتري بدون خصم، فالخصم له هامش ضائع. ${spared ? `يُستبعد ${counted(spared, nouns.customer)}.` : "لا أحد يُستبعد."}`}
+                  >
+                    <div className="chips">
+                      {personaOrder.map((key) => (
+                        <button key={key} type="button" className={`chip ${draft.spare.includes(key) ? "on" : ""}`} title={personaInfo[key].about} onClick={() => togglePersona("spare", key)}>
+                          {personaInfo[key].label}
+                        </button>
+                      ))}
                     </div>
                   </Field>
                   <Field
@@ -318,6 +373,12 @@ export function OfferBuilder() {
               <Field label="الشارة" htmlFor="o-badge" help={`على الكروت التي يشملها، ${draft.badge.length}/24. فارغة: «${badgeText({ ...terms, badge: "" })}».`}>
                 <input id="o-badge" className="input" maxLength={24} value={draft.badge} onChange={(e) => set({ badge: e.target.value })} placeholder={badgeText({ ...terms, badge: "" })} />
               </Field>
+              <OtherLanguages
+                texts={draft.texts}
+                onChange={(texts) => set({ texts })}
+                fields={offerLanguageFields(pushes)}
+                hint="لمن اختار لغة التطبيق الإنجليزية أو الفرنسية: كل خانة تتركها فارغة تظهر لهم بالعربية. النسخ القديمة من التطبيق تعرض العربية دائماً."
+              />
             </div>
           </Card>
 

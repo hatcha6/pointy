@@ -5,6 +5,7 @@ import 'package:pointy_cards/src/app.dart';
 import 'package:pointy_cards/src/core/analytics/analytics.dart';
 import 'package:pointy_cards/src/core/analytics/events.dart';
 import 'package:pointy_cards/src/core/analytics/follow_customer.dart';
+import 'package:pointy_cards/src/core/analytics/follow_language.dart';
 import 'package:pointy_cards/src/core/money.dart';
 import 'package:pointy_cards/src/core/result.dart';
 import 'package:pointy_cards/src/data/api/relay_api.dart';
@@ -33,6 +34,9 @@ class RecordingAnalytics extends NoAnalytics {
 
   @override
   void share(bool on) => calls.add('share $on');
+
+  @override
+  void describe(String key, Object value) => calls.add('describe $key $value');
 
   @override
   void setPersonOnce(Map<String, Object> properties) =>
@@ -75,6 +79,21 @@ const _customer2 = CustomerSession(
 );
 
 void main() {
+  test('every event carries the language; a switch is an event of its own', () {
+    final analytics = RecordingAnalytics();
+    final dependencies = fixtureDependencies(analytics: analytics);
+    followLanguage(dependencies);
+    expect(analytics.calls, ['describe lang ar']);
+
+    dependencies.settings.setLanguage('fr');
+    // Another setting moving is no switch.
+    dependencies.settings.setCodeLock(!dependencies.settings.codeLock);
+    expect(analytics.calls, ['describe lang ar', 'describe lang fr']);
+    expect(analytics.events, hasLength(1));
+    expect(analytics.events.single.$1, 'language_changed');
+    expect(analytics.events.single.$2, {'from': 'ar', 'to': 'fr'});
+  });
+
   test('a sign-in joins the customer; a sign-out, and only that, '
       'starts over', () {
     final analytics = RecordingAnalytics();

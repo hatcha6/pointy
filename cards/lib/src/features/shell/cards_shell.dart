@@ -24,6 +24,8 @@ import '../links/link_inbox.dart';
 import '../my_cards/my_cards_page.dart';
 import '../search/search_page.dart';
 import '../offers/offers_page.dart';
+import '../temp_mail/mail_arrival.dart';
+import '../temp_mail/temp_mail_page.dart';
 import '../shelf/shelf_model.dart';
 import 'cards_sidebar.dart';
 import 'cards_tab_bar.dart';
@@ -60,6 +62,9 @@ class _CardsShellState extends State<CardsShell> {
 
   VoidCallback? _preloadArt;
 
+  /// Mail arriving in «بريد مؤقت» while the customer is elsewhere.
+  StreamSubscription<Object?>? _mail;
+
   /// Reads the eSIM shelf again: who is signed in decides whether there is one.
   VoidCallback? _reloadEsim;
 
@@ -82,6 +87,7 @@ class _CardsShellState extends State<CardsShell> {
         catalog: dependencies.catalog,
         orders: dependencies.orders,
         auth: dependencies.auth,
+        settings: dependencies.settings,
       )..load();
       // Signing in or out changes the credit and what can be bought again.
       _session = dependencies.auth.session
@@ -103,6 +109,15 @@ class _CardsShellState extends State<CardsShell> {
       // A link waits for the catalog when it names a brand or a category.
       _shelf!.addListener(_openLink);
       _links = dependencies.links..addListener(_openLink);
+      // A box kept from earlier listens again, so a mail that comes while
+      // the customer browses the shelf is announced.
+      final mail = dependencies.tempMail;
+      unawaited(mail.ensureLoaded());
+      _mail = mail.arrivals.listen((m) {
+        if (mounted) {
+          announceMail(context, m);
+        }
+      });
       if (kIsWeb) {
         _shelf!.addListener(_showLocation);
       }
@@ -116,6 +131,7 @@ class _CardsShellState extends State<CardsShell> {
 
   @override
   void dispose() {
+    unawaited(_mail?.cancel());
     final shelf = _shelf;
     if (shelf != null) {
       _session?.removeListener(shelf.refreshCustomer);
@@ -262,6 +278,9 @@ class _CardsShellState extends State<CardsShell> {
       case OffersLink():
         _go(CardsTab.shelf.index);
         OffersPage.open(context, shelf);
+      case MailLink(:final message, :final source):
+        _go(CardsTab.shelf.index);
+        TempMailPage.open(context, source: source, message: message);
       case EsimLink(:final iccid):
         _go(CardsTab.myCards.index);
         unawaited(_openEsim(iccid));

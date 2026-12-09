@@ -4,11 +4,13 @@ import { cardAudience, cardKeys, useCardNotifications, useCardSummary } from "..
 import { useSearchParam } from "../../lib/router";
 import { segmentInfo, segmentOrder, useSegments, type SegmentKey } from "../../lib/segments";
 import { count } from "../../lib/format";
-import { Button, Card, Notice, Segmented } from "../../components/ui";
+import { counted, isPersona, nouns, personaInfo, personaOrder, useTraits, type PersonaKey } from "../../lib/personas";
+import { useAudienceCount } from "../../lib/engagement";
+import { Button, Card, Notice, Segmented, Switch } from "../../components/ui";
 import { Dialog } from "../../components/dialog";
 import { useAction } from "../../components/guarded";
 import { Unavailable } from "../../components/Unavailable";
-import { NotificationForm, emptyNotification, type NotificationDraft } from "../../components/cards/NotificationForm";
+import { NotificationForm, emptyNotification, notificationBody, notificationReady, type NotificationDraft } from "../../components/cards/NotificationForm";
 import { NotificationsTable } from "./CustomerDetail";
 
 type Audience = "all" | "ios" | "play" | "apk" | "segments";
@@ -18,7 +20,7 @@ const audienceHint: Record<Audience, string> = {
   ios: "تطبيق الآيفون يبيع خدمات الاتصالات والإنترنت فقط: لا تعلن فيه عن الألعاب وبطاقات الهدايا.",
   play: "أندرويد المثبّت من جوجل بلاي. يبيع خدمات الاتصالات والإنترنت فقط: لا تعلن فيه عن الألعاب وبطاقات الهدايا.",
   apk: "أندرويد المثبّت من موقعنا.",
-  segments: "زبائن الشرائح المختارة ممن تصلهم الإشعارات، على أي تطبيق.",
+  segments: "من تصلهم الإشعارات، على أي تطبيق، في الشرائح المختارة ولهم أحد أنماط السلوك المختارة (اختر من أحدهما أو كليهما).",
 };
 
 /** Notifications to the app's users: compose, send, and what was sent. */
@@ -31,21 +33,29 @@ export function Notifications() {
   const [chosen, setChosen] = useState<SegmentKey[]>(() =>
     segmentsParam.split(",").filter((k): k is SegmentKey => k in segmentInfo),
   );
-  const [audience, setAudience] = useState<Audience>(chosen.length ? "segments" : "all");
+  // …or from the behavior page: those personas.
+  const [personasParam] = useSearchParam("personas");
+  const [personas, setPersonas] = useState<PersonaKey[]>(() => personasParam.split(",").filter(isPersona));
+  const [audience, setAudience] = useState<Audience>(chosen.length || personas.length ? "segments" : "all");
+  const [atTheirHour, setAtTheirHour] = useState(false);
   const segments = useSegments();
-  const reach = (segments.data?.segments ?? []).filter((s) => chosen.includes(s.key)).reduce((n, s) => n + s.reachable, 0);
+  const traits = useTraits();
+  const audienceCount = useAudienceCount(chosen, personas, [], audience === "segments");
+  const reach = chosen.length + personas.length ? (audienceCount.data?.kept ?? 0) : 0;
+  const capped = audienceCount.data?.capped ?? 0;
   const toggle = (key: SegmentKey) => setChosen((c) => (c.includes(key) ? c.filter((k) => k !== key) : [...c, key]));
-  const audienceName = audience === "segments" ? `${reach.toLocaleString("ar-LY")} زبوناً في ${chosen.length.toLocaleString("ar-LY")} شريحة` : cardAudience[audience];
+  const togglePersona = (key: PersonaKey) => setPersonas((c) => (c.includes(key) ? c.filter((k) => k !== key) : [...c, key]));
+  const audienceName = audience === "segments" ? counted(reach, nouns.customer) : cardAudience[audience];
   const [confirming, setConfirming] = useState(false);
   const send = useAction({ invalidate: [cardKeys.all], success: "أُرسل الإشعار" });
   const configured = log.data?.push_configured ?? summary.data?.push_configured;
-  const ready = !!draft.title.trim() && !!draft.body.trim() && (audience !== "segments" || reach > 0);
+  const ready = notificationReady(draft) && (audience !== "segments" || reach > 0);
 
   async function submit() {
     const result = await send.run("POST", "/v1/customers/admin/notifications", {
-      ...draft,
+      ...notificationBody(draft),
       audience,
-      ...(audience === "segments" ? { segments: chosen } : {}),
+      ...(audience === "segments" ? { segments: chosen, personas, at_their_hour: atTheirHour } : {}),
     });
     setConfirming(false);
     if (result) setDraft(emptyNotification);
@@ -78,20 +88,45 @@ export function Notifications() {
               { id: "ios", label: "آيفون" },
               { id: "play", label: "بلاي" },
               { id: "apk", label: "أندرويد (الموقع)" },
-              { id: "segments", label: "شرائح" },
+              { id: "segments", label: "شرائح وسلوك" },
             ]}
           />
           {audience === "segments" && (
-            <div className="chips">
-              {segmentOrder.map((key) => {
-                const s = segments.data?.segments.find((x) => x.key === key);
-                return (
-                  <button key={key} type="button" className={`chip ${chosen.includes(key) ? "on" : ""}`} onClick={() => toggle(key)} disabled={!s?.reachable}>
-                    {segmentInfo[key].label} · {count(s?.reachable ?? 0)}
-                  </button>
-                );
-              })}
-            </div>
+            <>
+              <div className="muted small">الشرائح</div>
+              <div className="chips">
+                {segmentOrder.map((key) => {
+                  const s = segments.data?.segments.find((x) => x.key === key);
+                  return (
+                    <button key={key} type="button" className={`chip ${chosen.includes(key) ? "on" : ""}`} onClick={() => toggle(key)} disabled={!s?.reachable}>
+                      {segmentInfo[key].label} · {count(s?.reachable ?? 0)}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="muted small">السلوك</div>
+              <div className="chips">
+                {personaOrder.map((key) => {
+                  const p = traits.data?.personas.find((x) => x.key === key);
+                  return (
+                    <button key={key} type="button" className={`chip ${personas.includes(key) ? "on" : ""}`} onClick={() => togglePersona(key)} disabled={!p?.reachable && !personas.includes(key)}>
+                      {personaInfo[key].label} · {count(p?.reachable ?? 0)}
+                    </button>
+                  );
+                })}
+              </div>
+              <label className="row" style={{ gap: 8 }}>
+                <Switch on={atTheirHour} onChange={setAtTheirHour} label="في ساعة كل زبون" />
+                <span>
+                  في ساعة كل زبون <span className="muted">— يصل كلاً منهم في الوقت الذي يشتري فيه عادة، خلال 24 ساعة</span>
+                </span>
+              </label>
+              {capped > 0 && (
+                <p className="muted">
+                  لن يصل {count(capped)} منهم: بلغوا حد إشعارات التسويق هذا الأسبوع ({count(audienceCount.data?.cap ?? 0)} لكل زبون).
+                </p>
+              )}
+            </>
           )}
           <p className="muted">
             {audienceHint[audience]}
@@ -132,7 +167,9 @@ export function Notifications() {
         }
       >
         <p>
-          «{draft.title}» يصل خلال ثوانٍ ولا يمكن سحبه بعد الإرسال.
+          {audience === "segments" && atTheirHour
+            ? `«${draft.title}» يصل كل زبون في ساعته خلال 24 ساعة، ولا يمكن سحبه بعد الإرسال.`
+            : `«${draft.title}» يصل خلال ثوانٍ ولا يمكن سحبه بعد الإرسال.`}
         </p>
         {send.error && <p className="error-text">{send.error}</p>}
       </Dialog>

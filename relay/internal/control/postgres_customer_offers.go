@@ -27,12 +27,18 @@ type customerOfferTermsJSON struct {
 	Scope       CustomerOfferScope  `json:"scope"`
 	Badge       string              `json:"badge,omitempty"`
 	Budget      string              `json:"budget,omitempty"`
+	Personas    []string            `json:"personas,omitempty"`
+	Spare       []string            `json:"spare,omitempty"`
+	Spared      int                 `json:"spared,omitempty"`
+	// Texts: CustomerOffer.Texts.
+	Texts map[string]OfferWords `json:"texts,omitempty"`
 }
 
 func customerOfferTermsOf(offer CustomerOffer) ([]byte, error) {
 	return json.Marshal(customerOfferTermsJSON{
 		Tiers: offer.Tiers, TierUnit: offer.TierUnit, BuyQuantity: offer.BuyQuantity, GetQuantity: offer.GetQuantity,
 		GetPercent: offer.GetPercent, Scope: offer.Scope, Badge: offer.Badge, Budget: offer.Budget,
+		Personas: offer.Personas, Spare: offer.Spare, Spared: offer.Spared, Texts: offer.Texts,
 	})
 }
 
@@ -58,6 +64,8 @@ func scanCustomerOffer(row pgx.Row, extra ...any) (CustomerOffer, error) {
 	}
 	offer.Tiers, offer.TierUnit, offer.BuyQuantity, offer.GetQuantity = kept.Tiers, kept.TierUnit, kept.BuyQuantity, kept.GetQuantity
 	offer.GetPercent, offer.Scope, offer.Badge = kept.GetPercent, kept.Scope, kept.Badge
+	offer.Personas, offer.Spare, offer.Spared = kept.Personas, kept.Spare, kept.Spared
+	offer.Texts = kept.Texts
 	if offer.Budget = kept.Budget; offer.Budget == "" {
 		offer.Budget = "0"
 	}
@@ -447,12 +455,17 @@ ORDER BY o.completed_at, o.id`)
 }
 
 func (s *PostgresStore) CustomerPushTokens(ctx context.Context, customerIDs []string) (map[string][]string, error) {
-	tokens := map[string][]string{}
+	devices, err := s.CustomerPushDevices(ctx, customerIDs)
+	return pushTokensOf(devices), err
+}
+
+func (s *PostgresStore) CustomerPushDevices(ctx context.Context, customerIDs []string) (map[string][]CustomerSession, error) {
+	devices := map[string][]CustomerSession{}
 	if len(customerIDs) == 0 {
-		return tokens, nil
+		return devices, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-SELECT customer_id, push_token FROM relay_customer_sessions
+SELECT customer_id, push_token, language FROM relay_customer_sessions
 WHERE customer_id = ANY($1) AND push_token <> '' AND expires_at > $2
 ORDER BY customer_id, push_token`, customerIDs, s.clock.Now().UTC())
 	if err != nil {
@@ -460,13 +473,13 @@ ORDER BY customer_id, push_token`, customerIDs, s.clock.Now().UTC())
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, token string
-		if err := rows.Scan(&id, &token); err != nil {
+		var device CustomerSession
+		if err := rows.Scan(&device.CustomerID, &device.PushToken, &device.Language); err != nil {
 			return nil, err
 		}
-		tokens[id] = append(tokens[id], token)
+		devices[device.CustomerID] = append(devices[device.CustomerID], device)
 	}
-	return tokens, rows.Err()
+	return devices, rows.Err()
 }
 
 // prefixColumns qualifies each of a comma-separated column list (which may

@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/widgets.dart';
 
 /// The system side column a page sets aside (the iPhone Duo), handed to the
@@ -49,6 +50,9 @@ class ColumnBleed extends StatelessWidget {
               : Alignment.centerRight,
           minWidth: width,
           maxWidth: width,
+          // As tall as what it holds: in a column, with no height given,
+          // sizing to the parent would ask for an endless height.
+          fit: OverflowBoxFit.deferToChild,
           child: builder(insets),
         );
       },

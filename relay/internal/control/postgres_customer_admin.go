@@ -288,7 +288,7 @@ func (s *PostgresStore) ForgetCustomerPushToken(ctx context.Context, token strin
 }
 
 const selectCustomerNotificationColumns = `id, audience, customer_id, title, body, link, campaign, sent_by,
-	devices, sent, failed, error, created_at`
+	devices, sent, failed, error, created_at, scheduled, capped`
 
 func (s *PostgresStore) RecordCustomerNotification(ctx context.Context, notification CustomerNotification) (CustomerNotification, error) {
 	notification, err := normalizeCustomerNotification(notification)
@@ -299,10 +299,10 @@ func (s *PostgresStore) RecordCustomerNotification(ctx context.Context, notifica
 		notification.CreatedAt = s.clock.Now().UTC()
 	}
 	_, err = s.pool.Exec(ctx, `INSERT INTO relay_customer_notifications (`+selectCustomerNotificationColumns+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 		notification.ID, notification.Audience, notification.CustomerID, notification.Title, notification.Body,
 		notification.Link, notification.Campaign, notification.SentBy, notification.Devices, notification.Sent,
-		notification.Failed, notification.Error, notification.CreatedAt)
+		notification.Failed, notification.Error, notification.CreatedAt, notification.Scheduled, notification.Capped)
 	return notification, err
 }
 
@@ -321,7 +321,7 @@ func (s *PostgresStore) ListCustomerNotifications(ctx context.Context, filter Cu
 	for rows.Next() {
 		var n CustomerNotification
 		if err := rows.Scan(&n.ID, &n.Audience, &n.CustomerID, &n.Title, &n.Body, &n.Link, &n.Campaign, &n.SentBy,
-			&n.Devices, &n.Sent, &n.Failed, &n.Error, &n.CreatedAt); err != nil {
+			&n.Devices, &n.Sent, &n.Failed, &n.Error, &n.CreatedAt, &n.Scheduled, &n.Capped); err != nil {
 			return nil, err
 		}
 		n.CreatedAt = n.CreatedAt.UTC()

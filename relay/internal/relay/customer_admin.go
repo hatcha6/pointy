@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 
 	"pointy/relay/internal/control"
 	"pointy/relay/internal/fcm"
+	"pointy/relay/internal/traits"
 )
 
 // The operator console's view of «دفتر كروت» (admin token): who the customers
@@ -19,7 +21,7 @@ import (
 // account, adjusting its credit, and the notifications sent to them.
 //
 //	GET    /v1/customers/admin/summary
-//	GET    /v1/customers/admin/customers?q=&segment=&limit=&offset=
+//	GET    /v1/customers/admin/customers?q=&segment=&rfm=&persona=&limit=&offset=
 //	GET    /v1/customers/admin/customers/{id}
 //	POST   /v1/customers/admin/customers/{id}/credit    {amount, note, key}
 //	POST   /v1/customers/admin/customers/{id}/block     {blocked, reason}
@@ -105,6 +107,12 @@ func (s HTTPServer) handleCustomerAdminRoutes(w http.ResponseWriter, r *http.Req
 	case route == "shelf" && r.Method == http.MethodPut:
 		s.handleCustomerAdminSetShelf(w, r)
 		return
+	case route == "translations" && r.Method == http.MethodGet:
+		s.writeCatalogTranslations(w, r)
+		return
+	case route == "translations" && r.Method == http.MethodPut:
+		s.handleCustomerAdminSetTranslations(w, r)
+		return
 	case route == "esim-promos" && r.Method == http.MethodGet:
 		s.handleCustomerAdminESIMPromos(w, r)
 		return
@@ -123,6 +131,18 @@ func (s HTTPServer) handleCustomerAdminRoutes(w http.ResponseWriter, r *http.Req
 		s.handleCustomerAdminNotify(w, r, store)
 	case route == "segments" && r.Method == http.MethodGet:
 		s.handleCustomerAdminSegments(w, r)
+	case route == "traits" && r.Method == http.MethodGet:
+		s.handleCustomerAdminTraits(w, r)
+	case route == "audience" && r.Method == http.MethodPost:
+		s.handleCustomerAdminAudience(w, r)
+	case route == "queues" && r.Method == http.MethodGet:
+		s.handleCustomerAdminQueues(w, r, store)
+	case len(parts) == 3 && parts[0] == "queues" && r.Method == http.MethodPost:
+		s.handleCustomerAdminMarkQueue(w, r, parts[1], parts[2])
+	case route == "nudges" && r.Method == http.MethodGet:
+		s.handleCustomerAdminNudges(w, r)
+	case len(parts) == 2 && parts[0] == "nudges" && r.Method == http.MethodPut:
+		s.handleCustomerAdminSetNudge(w, r, parts[1])
 	case route == "offers" && r.Method == http.MethodGet:
 		s.handleCustomerAdminOffers(w, r)
 	case route == "offers" && r.Method == http.MethodPost:
@@ -174,6 +194,33 @@ func (s HTTPServer) handleCustomerAdminList(w http.ResponseWriter, r *http.Reque
 		writeCustomerError(w, http.StatusBadRequest, "invalid_segments", "rfm names unknown segments", nil)
 		return
 	}
+	if raw := strings.TrimSpace(query.Get("persona")); raw != "" {
+		keys, valid := requestedPersonas(raw)
+		if !valid {
+			writeCustomerError(w, http.StatusBadRequest, "invalid_personas", "persona names unknown personas", nil)
+			return
+		}
+		if segmentation == nil || segmentation.traits == nil {
+			writeCustomerError(w, http.StatusServiceUnavailable, "traits_unconfigured", "this relay keeps no checkouts", nil)
+			return
+		}
+		holders := segmentation.traits.holders(keys)
+		if filter.OnlyIDs {
+			// Both ?rfm= and ?persona=: customers in both.
+			holding := map[string]bool{}
+			for _, id := range holders {
+				holding[id] = true
+			}
+			kept := []string{}
+			for _, id := range filter.IDs {
+				if holding[id] {
+					kept = append(kept, id)
+				}
+			}
+			holders = kept
+		}
+		filter.OnlyIDs, filter.IDs = true, holders
+	}
 	list, total, err := store.ListCustomers(r.Context(), filter)
 	if err != nil {
 		s.customerInternalError(w, "customer list failed", err)
@@ -186,6 +233,11 @@ func (s HTTPServer) handleCustomerAdminList(w http.ResponseWriter, r *http.Reque
 			if profile := segmentation.profiles[summary.ID]; profile != nil {
 				row.RFM = profile.Segment
 			}
+			if segmentation.traits != nil {
+				if profile := segmentation.traits.profiles[summary.ID]; profile != nil {
+					row.Personas = personaKeys(profile)
+				}
+			}
 		}
 		rows = append(rows, row)
 	}
@@ -197,6 +249,8 @@ func (s HTTPServer) handleCustomerAdminList(w http.ResponseWriter, r *http.Reque
 type customerListRow struct {
 	control.CustomerSummary
 	RFM string `json:"rfm,omitempty"`
+	// Personas are the behavioral personas they hold (customer_traits.go).
+	Personas []string `json:"personas,omitempty"`
 }
 
 // customerAdminSessionView is a device as the console shows it: never its
@@ -259,6 +313,8 @@ func (s HTTPServer) handleCustomerAdminDetail(w http.ResponseWriter, r *http.Req
 	}
 	// Their segment, and the rhythm it is read from.
 	var segment map[string]any
+	var profileTraits *traits.Profile
+	var forYou []traits.Pick
 	if insights, ok := s.Store.(control.CustomerInsightStore); ok {
 		if segmentation, err := s.customerSegmentation(r, insights, false); err == nil {
 			if profile := segmentation.profiles[id]; profile != nil {
@@ -269,11 +325,18 @@ func (s HTTPServer) handleCustomerAdminDetail(w http.ResponseWriter, r *http.Req
 					"high_value": profile.HighValue, "last_order_at": profile.LastOrderAt,
 				}
 			}
+			if t := segmentation.traits; t != nil {
+				profileTraits = t.profiles[id]
+				forYou = t.recommender.For(id, 8, nil)
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"pushes":        s.customerPushesView(ctx, id),
 		"customer":      summary,
 		"segment":       segment,
+		"traits":        profileTraits,
+		"for_you":       forYou,
 		"attribution":   attribution,
 		"sessions":      devices,
 		"credit":        map[string]any{"balance": balance, "entries": entries},
@@ -558,16 +621,35 @@ func (s HTTPServer) handleCustomerAdminNotify(w http.ResponseWriter, r *http.Req
 		Link       string `json:"link"`
 		Campaign   string `json:"campaign"`
 		Actor      string `json:"actor"`
-		// Segments, for the audience "segments": every reachable customer
-		// in them.
+		// Segments and Personas, for the audience "segments": every
+		// reachable customer in any of the segments AND holding any of the
+		// personas (either may be left empty, not both).
 		Segments []string `json:"segments"`
+		Personas []string `json:"personas"`
+		// AtTheirHour sends to each customer at their own hour of the day
+		// instead of now.
+		AtTheirHour bool `json:"at_their_hour"`
+		// Preview counts the audience and sends nothing.
+		Preview bool `json:"preview"`
+		// Texts is the operator's own words for phones in English or
+		// French ({"en": {"title", "body"}}); a language without is sent
+		// the Arabic (French: the English, if written).
+		Texts map[string]control.PushWords `json:"texts"`
 	}
 	if !decodeCustomerBody(w, r, &request) {
 		return
 	}
 	request.Title, request.Body = strings.TrimSpace(request.Title), strings.TrimSpace(request.Body)
+	if _, err := operatorPushText(fcm.Message{}, request.Texts); err != nil {
+		writeCustomerError(w, http.StatusBadRequest, "invalid_notification", err.Error(), nil)
+		return
+	}
 	if request.Audience == "segments" {
-		s.notifySegments(w, r, store, request.Segments, request.Title, request.Body, request.Link, request.Campaign, request.Actor)
+		s.notifySegments(w, r, store, audienceRequest{
+			Segments: request.Segments, Personas: request.Personas, AtTheirHour: request.AtTheirHour,
+			Preview: request.Preview, Title: request.Title, Body: request.Body, Link: request.Link,
+			Campaign: request.Campaign, Actor: request.Actor, Texts: request.Texts,
+		})
 		return
 	}
 	if request.Title == "" || request.Body == "" {
@@ -580,6 +662,7 @@ func (s HTTPServer) handleCustomerAdminNotify(w http.ResponseWriter, r *http.Req
 		return
 	}
 	message := fcm.Message{Title: request.Title, Body: request.Body, Link: link, Campaign: strings.TrimSpace(request.Campaign)}
+	texts, _ := operatorPushText(message, request.Texts)
 	record := control.CustomerNotification{
 		Audience: request.Audience, Title: message.Title, Body: message.Body, Link: link,
 		Campaign: message.Campaign, SentBy: adminActor(r, request.Actor),
@@ -587,7 +670,7 @@ func (s HTTPServer) handleCustomerAdminNotify(w http.ResponseWriter, r *http.Req
 	ctx := r.Context()
 	switch {
 	case customerPushAudiences[request.Audience]:
-		if err := s.CustomerPush.SendTopic(ctx, request.Audience, message); err != nil {
+		if err := s.sendTopicInLanguages(ctx, request.Audience, texts); err != nil {
 			record.Failed, record.Error = 1, err.Error()
 		} else {
 			record.Sent = 1
@@ -604,7 +687,7 @@ func (s HTTPServer) handleCustomerAdminNotify(w http.ResponseWriter, r *http.Req
 			s.customerInternalError(w, "customer sessions failed", err)
 			return
 		}
-		s.pushToDevices(ctx, store, sessions, message, &record)
+		s.pushToDevices(ctx, store, sessions, texts, &record, pushOperator)
 		if record.Devices == 0 {
 			writeCustomerError(w, http.StatusConflict, "no_devices",
 				"this customer has no phone that accepts notifications", nil)
@@ -631,21 +714,31 @@ func (s HTTPServer) handleCustomerAdminNotify(w http.ResponseWriter, r *http.Req
 
 // pushToDevices sends to each device that registered a token, a few at a
 // time, forgetting the tokens Firebase no longer knows.
-func (s HTTPServer) pushToDevices(ctx context.Context, store customerAdminStore, sessions []control.CustomerSession, message fcm.Message, record *control.CustomerNotification) {
+// Each customer it reached is written to the push log as tag.
+// Each device is told in its own language (texts).
+func (s HTTPServer) pushToDevices(ctx context.Context, store customerAdminStore, sessions []control.CustomerSession, texts pushText, record *control.CustomerNotification, tag pushTag) {
 	var (
-		mu    sync.Mutex
-		wait  sync.WaitGroup
-		errs  []string
-		lanes = make(chan struct{}, 4)
+		mu      sync.Mutex
+		wait    sync.WaitGroup
+		errs    []string
+		lanes   = make(chan struct{}, 4)
+		reached = map[string]bool{}
+		written = map[string]fcm.Message{}
 	)
 	for _, session := range sessions {
 		if session.PushToken == "" {
 			continue
 		}
+		lang := control.CustomerLanguage(session.Language)
+		message, ok := written[lang]
+		if !ok {
+			message = texts(lang)
+			written[lang] = message
+		}
 		record.Devices++
 		wait.Add(1)
 		lanes <- struct{}{}
-		go func(token string) {
+		go func(customerID, token string, message fcm.Message) {
 			defer wait.Done()
 			defer func() { <-lanes }()
 			err := s.CustomerPush.SendToken(ctx, token, message)
@@ -660,12 +753,29 @@ func (s HTTPServer) pushToDevices(ctx context.Context, store customerAdminStore,
 				return
 			}
 			record.Sent++
-		}(session.PushToken)
+			reached[customerID] = true
+		}(session.CustomerID, session.PushToken, message)
 	}
 	wait.Wait()
 	if len(errs) > 0 {
 		record.Error = errs[0]
 	}
+	ids := make([]string, 0, len(reached))
+	for id := range reached {
+		if id != "" {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	s.logPushes(ctx, ids, texts("ar").Title, tag)
+}
+
+// pushText is a push as written in one language ("ar", "en" or "fr").
+type pushText func(lang string) fcm.Message
+
+// samePush is a push every device gets as it is, whatever its language.
+func samePush(message fcm.Message) pushText {
+	return func(string) fcm.Message { return message }
 }
 
 // handleCustomerPushToken is the app telling the relay where this device

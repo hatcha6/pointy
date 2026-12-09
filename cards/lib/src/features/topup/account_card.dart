@@ -473,8 +473,9 @@ class _TypedField extends StatelessWidget {
     final numeric =
         target.kind == TargetKind.gameAccount &&
         (target.check.isNotEmpty && field == target.fields.first ||
-            field.label.startsWith('رقم المنطقة') ||
-            field.label.startsWith('رقم الخادم'));
+            // By key: the label is in the app's language.
+            field.key == 'zone_id' ||
+            field.key == 'server_id');
     return numeric ? TextInputType.number : TextInputType.visiblePassword;
   }
 

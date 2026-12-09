@@ -21,6 +21,23 @@ http.Response _json(int status, Object body) => http.Response(
 );
 
 void main() {
+  test('every call says the app\'s language, Arabic until told', () async {
+    final heard = <String?>[];
+    final client = MockClient((request) async {
+      heard.add(request.headers['Accept-Language']);
+      return _json(200, {});
+    });
+    final api = RelayApi(
+      baseUrl: Uri.parse('https://relay.test'),
+      sessions: MemorySessionStore(null),
+      client: client,
+    );
+    await api.get('/v1/cards/catalog');
+    api.language = () => 'fr';
+    await api.get('/v1/cards/catalog');
+    expect(heard, ['ar', 'fr']);
+  });
+
   test(
     'an expired access token is refreshed once and the calls repeated',
     () async {

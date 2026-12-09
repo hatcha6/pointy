@@ -138,6 +138,9 @@ type CustomerSession struct {
 	// PushToken is the device's Firebase Cloud Messaging token, when the
 	// app registered one: how a notification reaches this customer here.
 	PushToken string `json:"push_token,omitempty"`
+	// Language is the app's language on this device ("en", "fr"), as its
+	// requests last said; empty for Arabic and for builds that never say.
+	Language string `json:"language,omitempty"`
 }
 
 // CustomerTokens are the hashes and lifetimes of a fresh token pair.

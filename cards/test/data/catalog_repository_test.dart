@@ -29,7 +29,11 @@ void main() {
 
   test('the shelf is kept and an unchanged one costs a 304', () async {
     final seen = <String?>[];
+    // A relay from before v2: the shelf as it always was.
     final client = MockClient((request) async {
+      if (request.url.path != '/v1/customers/catalog') {
+        return http.Response('', 404);
+      }
       expect(request.url.queryParameters['channel'], 'ios');
       seen.add(request.headers['If-None-Match']);
       if (request.headers['If-None-Match'] == '"v1"') {
@@ -78,7 +82,9 @@ void main() {
     });
     expect(body.length, greaterThan(64 * 1024));
     final client = MockClient(
-      (_) async => http.Response.bytes(
+      (request) async => request.url.path != '/v1/customers/catalog'
+          ? http.Response('', 404)
+          : http.Response.bytes(
         utf8.encode(body),
         200,
         headers: {'etag': '"big"', 'content-type': 'application/json'},

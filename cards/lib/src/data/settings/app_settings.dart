@@ -15,12 +15,12 @@ class AppSettings extends ChangeNotifier {
   /// The languages the app speaks, in the order the picker shows them.
   static const List<String> languages = ['ar', 'en', 'fr'];
 
-  /// Whether the customer may choose the language. Off for now: the app's
-  /// own words are translated, but the catalog (brands, values, how-to
-  /// hints) and the payment methods still come from the relay in Arabic
-  /// only, so an English or French app would be half Arabic. While it is
-  /// off the app is Arabic, whatever an earlier build saved.
-  static const bool languageChoice = false;
+  /// Whether the customer may choose the language. The catalog's words come
+  /// in English and French from the relay apart from the catalog itself
+  /// (`CatalogStringsRepository`), written by hand in the console; a word not
+  /// translated yet stays Arabic. While it is off the app is Arabic, whatever
+  /// an earlier build saved.
+  static const bool languageChoice = true;
 
   static const _languageKey = 'settings.language';
   static const _themeKey = 'settings.theme';

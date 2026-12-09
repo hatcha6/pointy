@@ -1454,12 +1454,35 @@ That is 74 characters with a code, two SMS parts in Arabic. The one-part form
 @cards.dftr.ly #$2
 ```
 
+The app sends its language (`Accept-Language: en` or `fr`) with the request
+for a code. To text those customers in their language, register the same
+message in English and French with the same variables, and set
+`POINTY_RELAY_CUSTOMER_OTP_TEMPLATE_EN` / `_FR`. A language left unset (and
+every app from before the language setting) gets the Arabic template. Latin
+text fits 160 characters in one part:
+
+```text
+Your Daftar Cards code: $1
+Do not share it with anyone.
+
+@cards.dftr.ly #$2
+```
+
+```text
+Votre code Daftar Cartes : $1
+Ne le partagez avec personne.
+
+@cards.dftr.ly #$2
+```
+
 ### Configuration
 
 Customer sign-in is off (`503 customers_unconfigured`) until a template and the
 Resala token are both set. A malformed value stops the relay at startup.
 
 - `POINTY_RELAY_CUSTOMER_OTP_TEMPLATE` — approved Resala template id.
+- `POINTY_RELAY_CUSTOMER_OTP_TEMPLATE_EN`, `_FR` — the same message approved in
+  English and French; unset sends that language the Arabic one.
 - `POINTY_RELAY_CUSTOMER_ANDROID_APP_HASH` — the 11-character SMS Retriever hash.
 - `POINTY_RELAY_CUSTOMER_OTP_TTL` (`5m`), `_OTP_RESEND_AFTER` (`30s`),
   `_OTP_DAILY_LIMIT` (`6`), `_OTP_MAX_ATTEMPTS` (`5`).
